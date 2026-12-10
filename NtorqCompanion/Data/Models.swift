@@ -129,7 +129,7 @@ final class Expense {
 }
 
 enum Store {
-    static let schema = Schema([Ride.self, FuelEntry.self, MaintenanceRecord.self, Expense.self])
+    static let schema = Schema([Ride.self, FuelEntry.self, MaintenanceRecord.self, Expense.self, AwayUse.self])
 
     static func makeContainer() -> ModelContainer {
         do {
@@ -152,4 +152,41 @@ enum OdometerEstimate {
         let since = rides.filter { $0.startedAt > latest.0 }.reduce(0) { $0 + $1.distanceKm }
         return latest.1 + since
     }
+}
+
+/// The scooter was used while the phone was away (see `UsageWatcher`).
+@Model
+final class AwayUse {
+    var id: UUID = UUID()
+    var from: Date = Date()
+    var to: Date = Date()
+    var distanceKm: Double?
+    var tripReset: Bool = false
+    var fuelBarsUsed: Int = 0
+    var movedMeters: Double?
+    var phoneRideKm: Double = 0
+    var reasons: String = ""
+    var probablyOwner: Bool = false
+    /// The owner said "That was me": kept, but no longer counted as use by others.
+    var confirmedMine: Bool = false
+    var seen: Bool = false
+    var parkedLatitude: Double?
+    var parkedLongitude: Double?
+    var foundLatitude: Double?
+    var foundLongitude: Double?
+
+    init(verdict: AwayVerdict) {
+        from = verdict.from
+        to = verdict.to
+        distanceKm = verdict.distanceKm
+        tripReset = verdict.tripReset
+        fuelBarsUsed = verdict.fuelBarsUsed
+        movedMeters = verdict.movedMeters
+        phoneRideKm = verdict.phoneRideKm
+        reasons = verdict.reasons.joined(separator: " · ")
+        probablyOwner = verdict.kind == .probablyYou
+        confirmedMine = probablyOwner
+    }
+
+    var byOthers: Bool { !confirmedMine }
 }

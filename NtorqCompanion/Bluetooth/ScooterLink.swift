@@ -446,6 +446,7 @@ extension ScooterLink: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         connectedSince = Date()
+        lastById.removeAll()          // so the first readings after reconnecting always come through
         target = peripheral
         peripheral.delegate = self
         phase = .settingUp

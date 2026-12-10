@@ -60,6 +60,17 @@ enum DataTools {
         return CSVFile(name: "ntorq-service-expenses.csv", text: lines.joined(separator: "\n"))
     }
 
+    static func awayCSV(_ uses: [AwayUse]) -> CSVFile {
+        let iso = ISO8601DateFormatter()
+        var lines = ["from,to,extra_km,trip_reset,fuel_bars_used,moved_m,phone_ride_km,by_others,details"]
+        for u in uses.sorted(by: { $0.from < $1.from }) {
+            lines.append([iso.string(from: u.from), iso.string(from: u.to), u.distanceKm.map { fmt($0, 1) } ?? "",
+                          u.tripReset ? "yes" : "no", "\(u.fuelBarsUsed)", u.movedMeters.map { fmt($0, 0) } ?? "",
+                          fmt(u.phoneRideKm, 1), u.byOthers ? "yes" : "no", quote(u.reasons)].joined(separator: ","))
+        }
+        return CSVFile(name: "ntorq-used-while-away.csv", text: lines.joined(separator: "\n"))
+    }
+
     /// Removes GPS routes older than `months` (totals stay). 0 = keep forever.
     static func applyRetention(months: Int, context: ModelContext) {
         guard months > 0, let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) else { return }
@@ -76,6 +87,10 @@ enum DataTools {
             r.startLatitude = nil; r.startLongitude = nil
             r.endLatitude = nil; r.endLongitude = nil
         }
+        for u in (try? context.fetch(FetchDescriptor<AwayUse>())) ?? [] {
+            u.parkedLatitude = nil; u.parkedLongitude = nil
+            u.foundLatitude = nil; u.foundLongitude = nil
+        }
         try? context.save()
         parking.clear()
     }
@@ -85,6 +100,7 @@ enum DataTools {
         try? context.delete(model: FuelEntry.self)
         try? context.delete(model: MaintenanceRecord.self)
         try? context.delete(model: Expense.self)
+        try? context.delete(model: AwayUse.self)
         try? context.save()
         parking.clear()
         inbox.clear()

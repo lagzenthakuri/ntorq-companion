@@ -11,6 +11,11 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(e?.engineTempC, 81)
         XCTAssertEqual(e?.intakeAirC, 38)
         XCTAssertEqual(e?.barometricKPa, 86)
+        XCTAssertEqual(e?.engineCounter, 0)
+        var g = f
+        g[12] = 0x01; g[13] = 0x2C; g[14] = 0x00; g[15] = 0x0A
+        XCTAssertEqual(EngineData(g)?.engineCounter, 300)
+        XCTAssertEqual(EngineData(g)?.distanceCounter, 10)
         XCTAssertNil(EngineData([0x5A, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
     }
 

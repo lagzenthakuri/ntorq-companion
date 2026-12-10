@@ -8,6 +8,10 @@ public struct EngineData: Equatable, Sendable {
     public let intakeAirC: Int             // byte 7
     public let engineTempC: Int            // byte 8
     public let batteryVolts: Double        // byte 11 / 10
+    /// Bytes 12-13 and 14-15 (reference names: engine running time, distance travelled).
+    /// Raw, big-endian; units and whether they reset each ignition are not confirmed yet.
+    public let engineCounter: Int
+    public let distanceCounter: Int
 
     public init?(_ b: [UInt8]) {
         guard b.count >= 12, b[0] == 0x5A, b[1] == 0x18 else { return nil }
@@ -16,6 +20,8 @@ public struct EngineData: Equatable, Sendable {
         intakeAirC = Int(b[7])
         engineTempC = Int(b[8])
         batteryVolts = Double(b[11]) / 10
+        engineCounter = b.count >= 14 ? Int(b[12]) << 8 | Int(b[13]) : 0
+        distanceCounter = b.count >= 16 ? Int(b[14]) << 8 | Int(b[15]) : 0
     }
 }
 

@@ -21,6 +21,13 @@ No code from it is included; this is an independent Swift implementation. See `D
 
 Also: incoming-call alert on the dashboard, warnings for low battery, overheating and check-engine codes.
 
+**Used while you were away**: the scooter has no GPS, so the app can't follow it, but it notices afterwards.
+When the phone reconnects it compares the first fresh dashboard reading with the one saved when the phone left:
+extra distance (0.3 km or more), a reset trip meter, two or more fuel bars used, or the scooter found more than
+150 m (beyond GPS error) from where it was parked. Rides the phone recorded itself in that time are counted as
+yours, so riding with Bluetooth off isn't blamed on someone else. Events show on Home, in More → Used while away,
+and as an iPhone notification; mark any as "That was me".
+
 **Rides** are detected automatically: they start after 20 s above 8 km/h (5 s with the scooter connected) and end
 after 10 minutes stopped, or 3 minutes after the scooter switches off. GPS fixes worse than 50 m and impossible
 jumps are dropped, and wandering while stopped doesn't count. These values are starting points for real-road tuning.
@@ -46,7 +53,7 @@ NtorqCompanion/
   Bluetooth/                       ScooterLink (connection), ClusterWriter (the only code that sends)
   Location/                        LocationHub (the single GPS source), ParkingTracker
   Navigation/                      NavigationEngine (Apple Maps routes to dashboard steps)
-  Rides/                           RideTracker (automatic recording)
+  Rides/                           RideTracker (automatic recording), UsageWatcher (used while away)
   Data/                            SwiftData models, CSV export, retention, delete
   Alerts/                          in-app inbox, iPhone notifications, health warnings
   Design/                          dark theme tokens, shared components, arrow icons

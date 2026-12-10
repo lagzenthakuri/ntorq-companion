@@ -15,6 +15,7 @@ struct MoreView: View {
                     NavigationLink { MaintenanceView() } label: { Label("Maintenance", systemImage: "wrench.and.screwdriver.fill") }
                     NavigationLink { ExpensesView() } label: { Label("Other expenses", systemImage: "banknote.fill") }
                     NavigationLink { RideListView() } label: { Label("Ride history", systemImage: "road.lanes") }
+                    NavigationLink { AwayUseListView() } label: { Label("Used while away", systemImage: "person.fill.questionmark") }
                 }
                 Section {
                     NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape.fill") }
@@ -132,6 +133,7 @@ struct PrivacyView: View {
     @Query private var fuel: [FuelEntry]
     @Query private var records: [MaintenanceRecord]
     @Query private var expenses: [Expense]
+    @Query private var awayUses: [AwayUse]
     @AppStorage("routeRetentionMonths") private var retention = 0
     @State private var confirm: Confirm?
 
@@ -155,6 +157,9 @@ struct PrivacyView: View {
                 ShareLink(item: DataTools.serviceCSV(records, expenses), preview: SharePreview("Service & expenses")) {
                     Label("Service & expenses (\(records.count + expenses.count))", systemImage: "wrench")
                 }
+                ShareLink(item: DataTools.awayCSV(awayUses), preview: SharePreview("Used while away")) {
+                    Label("Used while away (\(awayUses.count))", systemImage: "person.fill.questionmark")
+                }
             }
             Section {
                 Picker("Keep ride routes", selection: $retention) {
@@ -175,7 +180,7 @@ struct PrivacyView: View {
         .background(Theme.background)
         .navigationTitle("Data & privacy")
         .onChange(of: retention) { _, months in DataTools.applyRetention(months: months, context: context) }
-        .confirmationDialog(confirm == .everything ? "Delete all rides, refills, services, expenses and notifications? This can't be undone."
+        .confirmationDialog(confirm == .everything ? "Delete all rides, refills, services, expenses, away-use records and notifications? This can't be undone."
                                                    : "Delete every ride route and the parking spot? Distances and times stay. This can't be undone.",
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible) {

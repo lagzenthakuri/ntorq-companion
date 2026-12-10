@@ -11,6 +11,7 @@ struct HomeView: View {
         NavigationStack {
             Screen(title: "Ntorq") {
                 StatusCard()
+                AwayUseCard()
                 RideCard()
                 TodayCard()
                 HealthCard()
