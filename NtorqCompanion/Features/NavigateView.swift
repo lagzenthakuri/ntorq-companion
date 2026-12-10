@@ -73,11 +73,12 @@ private struct SearchCard: View {
                     .buttonStyle(.borderedProminent)
             }
             if nav.searching { ProgressView() }
-            ForEach(nav.results, id: \.self) { item in
-                Button { nav.choose(item) } label: {
+            ForEach(nav.results) { place in
+                Button { nav.choose(place) } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name ?? "Place").fontWeight(.semibold)
-                        Text(item.placemark.title ?? "").font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
+                        Text(place.name).fontWeight(.semibold)
+                        Text([place.subtitle, place.source.rawValue].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -86,7 +87,9 @@ private struct SearchCard: View {
                 Divider()
             }
             if let s = nav.status { Text(s).font(.footnote).foregroundStyle(Theme.secondary) }
-            Text("Routes come from Apple Maps, or OpenStreetMap where Apple has no directions (like Nepal). Google Maps can't share its directions with other apps, but you can open it for voice once navigation starts.")
+            Text(PlaceSearch.hasGalliToken
+                 ? "Places from Galli Maps and Apple Maps. Routes from Apple Maps, or OpenStreetMap where Apple has none (like Nepal)."
+                 : "Places from Apple Maps. Add a free Galli Maps token in More → Settings for much better Nepal search. Routes from Apple Maps or OpenStreetMap.")
                 .font(.caption).foregroundStyle(Theme.secondary)
         }
     }

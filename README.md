@@ -14,7 +14,7 @@ No code from it is included; this is an independent Swift implementation. See `D
 | Tab | What it does |
 |---|---|
 | **Home** | Auto-connects to the scooter (also in the background), live speed, current ride, today's totals, scooter health (battery V, engine/intake temperature, fuel bars, service reminder, check-engine code), find my scooter (where the phone was when the scooter disconnected), send your own text to the dashboard |
-| **Navigate** | Destination search and turn-by-turn on the dashboard (arrow, distance, instruction, street), rerouting, Google Maps hand-off for voice. Routes from Apple Maps, or from OpenStreetMap (routing.openstreetmap.de) where Apple has no directions, as in Nepal; Nepali road names are converted to Latin letters for the dashboard |
+| **Navigate** | Destination search and turn-by-turn on the dashboard (arrow, distance, instruction, street), rerouting, Google Maps hand-off for voice. Places from Galli Maps (optional, with your own free token, kept in the Keychain) and Apple Maps. Routes from Apple Maps, or from OpenStreetMap (routing.openstreetmap.de) where Apple has no directions, as in Nepal; Nepali road names are converted to Latin letters for the dashboard |
 | **Analytics** | Day / week / month / year: distance, rides, riding time, fuel estimate, growth vs the previous period, longest and average ride, speeds, riding days, most active day; full ride history with route map, manual correction and delete |
 | **Fuel** | Refill log, actual mileage (full tank to full tank, partial refills included), petrol spending per month/year |
 | **More** | In-app notifications, maintenance reminders (oil, service, filters, battery, tyres, brakes, insurance, tax), other expenses, settings, data & privacy (CSV export, route retention, delete location history / all data), technical log, about |
@@ -33,7 +33,8 @@ after 10 minutes stopped, or 3 minutes after the scooter switches off. GPS fixes
 jumps are dropped, and wandering while stopped doesn't count. These values are starting points for real-road tuning.
 
 **Privacy**: local-first. Everything is stored on the phone (SwiftData). No account, no server, no analytics.
-Only a directions request sends its start and destination to Apple Maps or the OpenStreetMap routing service.
+Only searches and directions leave the phone: the search text and approximate location go to Apple Maps (and Galli Maps
+if you added a token), and a route's start and destination go to Apple Maps or the OpenStreetMap routing service.
 
 ### What iOS does not allow
 

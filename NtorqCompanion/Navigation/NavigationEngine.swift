@@ -21,7 +21,7 @@ final class NavigationEngine: ObservableObject {
     }
 
     @Published var query = ""
-    @Published private(set) var results: [MKMapItem] = []
+    @Published private(set) var results: [Place] = []
     @Published private(set) var searching = false
     @Published private(set) var destination: MKMapItem?
     @Published private(set) var route: RoutePlan? {
@@ -63,25 +63,22 @@ final class NavigationEngine: ObservableObject {
     func search() {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = text
-        if let loc = lastLocation ?? location.last {
-            request.region = MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
-        }
         searching = true
         status = nil
-        MKLocalSearch(request: request).start { [weak self] response, error in
+        PlaceSearch.run(text, near: (lastLocation ?? location.last)?.coordinate) { [weak self] outcome in
             guard let self else { return }
             self.searching = false
-            self.results = response?.mapItems ?? []
-            if self.results.isEmpty {
-                self.status = "No places found\(error.map { " (\($0.localizedDescription))" } ?? "")."
+            self.results = outcome.places
+            if outcome.places.isEmpty {
+                self.status = (["No places found."] + outcome.problems).joined(separator: " ")
+            } else if !outcome.problems.isEmpty {
+                self.status = outcome.problems.joined(separator: " ")
             }
         }
     }
 
-    func choose(_ item: MKMapItem) {
-        destination = item
+    func choose(_ place: Place) {
+        destination = place.item
         results = []
         calculateRoute()
     }

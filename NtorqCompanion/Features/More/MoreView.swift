@@ -86,6 +86,8 @@ struct SettingsView: View {
                 Text("After the first connection the app reconnects by itself whenever the scooter is on and nearby, also in the background. Keepalive sends the phone's time every 2 s; without it the dashboard disconnects.")
             }
 
+            GalliTokenSection()
+
             Section {
                 Toggle("Record rides automatically", isOn: $rides.autoDetect)
                 Toggle("Also without the scooter connected", isOn: $rides.detectWithoutScooter)
@@ -123,6 +125,37 @@ struct SettingsView: View {
     }
 }
 
+/// Paste-in field for the user's own Galli Maps token (kept in the Keychain, never in code).
+private struct GalliTokenSection: View {
+    @State private var hasToken = PlaceSearch.hasGalliToken
+    @State private var draft = ""
+
+    var body: some View {
+        Section {
+            if hasToken {
+                Label("Token saved on this iPhone", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.success)
+                Button("Remove token", role: .destructive) {
+                    Keychain.set(nil, for: PlaceSearch.tokenKey)
+                    hasToken = false
+                }
+            } else {
+                SecureField("Paste your access token", text: $draft)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Save token") {
+                    let token = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if Keychain.set(token, for: PlaceSearch.tokenKey) { hasToken = !token.isEmpty }
+                    draft = ""
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("Galli Maps (Nepal place search)")
+        } footer: {
+            Text("Optional. Create a free account at gallimaps.com, generate an access token in its dashboard and paste it here. It's stored encrypted in the iPhone Keychain and only sent to Galli Maps with your searches.")
+        }
+    }
+}
+
 // MARK: - Privacy
 
 struct PrivacyView: View {
@@ -147,7 +180,7 @@ struct PrivacyView: View {
             Section {
                 Label("Everything is stored only on this iPhone. No account, no server, no tracking.", systemImage: "iphone")
             } footer: {
-                Text("Only when you ask for directions: your starting point and destination are sent to Apple Maps, or, where Apple has no directions (like Nepal), to the OpenStreetMap routing service at routing.openstreetmap.de. Nothing else leaves the phone.")
+                Text("Only when you search or ask for directions: the search text and your approximate location go to Apple Maps (and Galli Maps, if you added a token); a route's start and destination go to Apple Maps or, where Apple has no directions (like Nepal), to routing.openstreetmap.de. Nothing else leaves the phone.")
             }
             Section("Export (CSV, opens in Excel / Numbers / Sheets)") {
                 ShareLink(item: DataTools.ridesCSV(rides), preview: SharePreview("Rides")) {
