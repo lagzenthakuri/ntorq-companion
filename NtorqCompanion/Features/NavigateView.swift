@@ -232,6 +232,14 @@ private struct SearchCard: View {
                 Button { nav.search() } label: { Image(systemName: "magnifyingglass") }
                     .buttonStyle(.borderedProminent)
             }
+            PasteButton(payloadType: String.self) { strings in
+                guard let text = strings.first else { return }
+                DispatchQueue.main.async { nav.useGoogleMaps(text) }
+            }
+            .labelStyle(.titleAndIcon)
+            .buttonBorderShape(.capsule)
+            Text("Can't find it here? Open the place in Google Maps, tap Share → Copy, then Paste. The app goes to Google's exact pin.")
+                .font(.caption).foregroundStyle(Theme.secondary)
             if nav.searching { ProgressView() }
             ForEach(nav.results) { place in
                 Button { nav.choose(place) } label: {

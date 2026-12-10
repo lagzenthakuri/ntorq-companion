@@ -1,3 +1,4 @@
+import UIKit
 import CoreLocation
 import Foundation
 import MapKit
@@ -67,6 +68,17 @@ final class ParkingTracker: ObservableObject {
         let item = MKMapItem(placemark: MKPlacemark(coordinate: spot.coordinate))
         item.name = "My scooter"
         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+    }
+
+    /// Walking directions in Google Maps (the app if installed, otherwise the website).
+    func walkThereInGoogleMaps() {
+        guard let spot else { return }
+        let c = "\(spot.latitude),\(spot.longitude)"
+        let app = URL(string: "comgooglemaps://?daddr=\(c)&directionsmode=walking")!
+        let web = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(c)&travelmode=walking")!
+        UIApplication.shared.open(app, options: [:]) { ok in
+            if !ok { UIApplication.shared.open(web) }
+        }
     }
 
     private func save(_ loc: CLLocation) {

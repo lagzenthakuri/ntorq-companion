@@ -206,7 +206,7 @@ private struct HealthCard: View {
                         tile("minus.plus.batteryblock.fill", "Battery", String(format: "%.1f V", e.batteryVolts),
                              HealthRules.battery(e.batteryVolts), HealthRules.batteryNote(e.batteryVolts))
                         tile("thermometer.medium", "Engine", "\(e.engineTempC) °C",
-                             HealthRules.engineTemp(e.engineTempC), e.engineTempC < 50 ? "Cold" : "Normal range")
+                             HealthRules.engineTemp(e.engineTempC), HealthRules.engineNote(e.engineTempC))
                     }
                     if let s = link.speedometer {
                         tile("fuelpump.fill", "Fuel", "\(s.fuelBars)/6 bars",
@@ -282,13 +282,17 @@ private struct FindScooterCard: View {
                     }
                 }
                 HStack {
-                    Button { parking.walkThere() } label: {
-                        Label("Walk there", systemImage: "figure.walk").frame(maxWidth: .infinity)
+                    Button { parking.walkThereInGoogleMaps() } label: {
+                        Label("Google Maps", systemImage: "figure.walk").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    Button { parking.markHere() } label: { Text("Parked here").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
+                    Button { parking.walkThere() } label: {
+                        Label("Apple Maps", systemImage: "map").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
                 }
+                Button { parking.markHere() } label: { Text("I parked here instead").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
             } else {
                 Text("When the scooter disconnects (you switch off and walk away), the app saves where you parked.")
                     .font(.footnote).foregroundStyle(Theme.secondary)

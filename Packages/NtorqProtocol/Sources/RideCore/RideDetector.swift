@@ -4,8 +4,11 @@ import Foundation
 ///
 /// Initial tuning (from the product spec; to be checked on real roads):
 /// - start: above 8 km/h for 20 s (5 s when the scooter's Bluetooth is connected)
-/// - pause: below 3 km/h; ride ends after 10 min stopped, or 3 min if the scooter was
-///   connected during the ride and has since disconnected (ignition off)
+/// - pause: below 3 km/h; ride ends after 10 min stopped
+/// - ignition off: if the scooter was connected during the ride and its Bluetooth has been
+///   gone for 60 s, the ride ends at the moment it disconnected, whatever GPS says. (Walking
+///   into a building keeps GPS speed above 3 km/h, or makes it unreliable, so speed alone
+///   never ended those rides.) The 60 s grace covers brief Bluetooth drop-outs while riding.
 public struct RideDetector: Equatable, Sendable {
 
     public enum State: Equatable, Sendable {
@@ -26,7 +29,7 @@ public struct RideDetector: Equatable, Sendable {
         public var startSeconds = 20.0
         public var startSecondsConnected = 5.0
         public var endSeconds = 600.0
-        public var endSecondsDisconnected = 180.0
+        public var disconnectGraceSeconds = 60.0
         public var maxAccuracy = 35.0
         public init() {}
     }
@@ -34,6 +37,8 @@ public struct RideDetector: Equatable, Sendable {
     public private(set) var state: State = .idle
     /// The scooter's Bluetooth was connected at some point during this ride.
     private var sawScooter = false
+    /// When the scooter's Bluetooth went away during this ride (nil while connected).
+    private var disconnectedAt: Date?
     public var rules: Rules
 
     public init(rules: Rules = Rules()) { self.rules = rules }
@@ -49,6 +54,7 @@ public struct RideDetector: Equatable, Sendable {
     /// When a ride ends, its end time is when the scooter stopped, not when we noticed.
     public mutating func update(speedKph: Double, accuracy: Double, at time: Date, scooterConnected: Bool) -> Event? {
         if scooterConnected, state != .idle { sawScooter = true }
+        if let end = ignitionOff(now: time, scooterConnected: scooterConnected) { return end }
         let reliable = accuracy >= 0 && accuracy <= rules.maxAccuracy && speedKph >= 0
         switch state {
         case .idle:
@@ -65,6 +71,7 @@ public struct RideDetector: Equatable, Sendable {
             if time.timeIntervalSince(since) >= needed {
                 state = .riding
                 sawScooter = scooterConnected
+                disconnectedAt = nil
                 return .start(since)
             }
             return nil
@@ -84,6 +91,7 @@ public struct RideDetector: Equatable, Sendable {
 
     /// Call periodically even without GPS samples (iOS may stop sending them when still).
     public mutating func tick(at time: Date, scooterConnected: Bool) -> Event? {
+        if let end = ignitionOff(now: time, scooterConnected: scooterConnected) { return end }
         guard case .stopped(let since) = state else { return nil }
         return checkTimeout(since: since, now: time, scooterConnected: scooterConnected)
     }
@@ -93,6 +101,7 @@ public struct RideDetector: Equatable, Sendable {
         guard !isRiding else { return nil }
         state = .riding
         sawScooter = false
+        disconnectedAt = nil
         return .start(time)
     }
 
@@ -105,9 +114,23 @@ public struct RideDetector: Equatable, Sendable {
     }
 
     private mutating func checkTimeout(since: Date, now: Date, scooterConnected: Bool) -> Event? {
-        let limit = (sawScooter && !scooterConnected) ? rules.endSecondsDisconnected : rules.endSeconds
-        guard now.timeIntervalSince(since) >= limit else { return nil }
+        guard now.timeIntervalSince(since) >= rules.endSeconds else { return nil }
         state = .idle
         return .end(since)
+    }
+
+    /// Ends the ride once the scooter has been gone for the grace period.
+    private mutating func ignitionOff(now: Date, scooterConnected: Bool) -> Event? {
+        guard isRiding, sawScooter else { disconnectedAt = nil; return nil }
+        if scooterConnected { disconnectedAt = nil; return nil }
+        let gone = disconnectedAt ?? now
+        disconnectedAt = gone
+        guard now.timeIntervalSince(gone) >= rules.disconnectGraceSeconds else { return nil }
+        // If it had already stopped before the disconnect, the ride ended then.
+        var end = gone
+        if case .stopped(let since) = state, since < gone { end = since }
+        state = .idle
+        disconnectedAt = nil
+        return .end(end)
     }
 }

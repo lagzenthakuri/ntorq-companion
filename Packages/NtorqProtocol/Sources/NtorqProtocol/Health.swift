@@ -1,3 +1,4 @@
+import Foundation
 /// Engine/ECU frame `0x5A 0x18` (reference layout NtorqSpeedOMeter4).
 ///
 /// Race XP capture: `5A 18 00 00 00 56 56 26 51 00 00 7F ...` = 86 kPa, 38 °C intake,
@@ -65,15 +66,44 @@ public enum HealthRules {
         return "Low, check battery"
     }
 
+    /// The Ntorq is air-cooled: 100-120 °C while riding in traffic is normal for it
+    /// (yours idled at 64 °C and read 115 °C after a ride). Only well above that is a concern.
     public static func engineTemp(_ c: Int) -> HealthLevel {
-        if c >= 115 { return .warning }
-        if c >= 105 { return .attention }
+        if c >= 135 { return .warning }
+        if c >= 125 { return .attention }
         return .good
+    }
+
+    public static func engineNote(_ c: Int) -> String {
+        if c < 50 { return "Cold" }
+        if c >= 135 { return "Very hot, let it cool" }
+        if c >= 125 { return "Hot" }
+        return "Normal range"
     }
 
     public static func fuel(_ bars: Int) -> HealthLevel {
         if bars <= 1 { return .warning }
         if bars == 2 { return .attention }
         return .good
+    }
+}
+
+/// Raises an alarm only when a bad reading lasts, so a single spike (battery voltage dipping
+/// while the starter cranks, a heat-soaked reading just after switching off) doesn't notify.
+public struct SustainedAlarm: Equatable, Sendable {
+    public let seconds: TimeInterval
+    private var badSince: Date?
+    private var fired = false
+
+    public init(seconds: TimeInterval) { self.seconds = seconds }
+
+    /// Returns true once per bad spell, when it has lasted `seconds`.
+    public mutating func update(bad: Bool, at time: Date) -> Bool {
+        guard bad else { badSince = nil; fired = false; return false }
+        let since = badSince ?? time
+        badSince = since
+        guard !fired, time.timeIntervalSince(since) >= seconds else { return false }
+        fired = true
+        return true
     }
 }

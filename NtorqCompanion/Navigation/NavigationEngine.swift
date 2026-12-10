@@ -73,6 +73,7 @@ final class NavigationEngine: ObservableObject {
     func search() {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
+        if GoogleMapsLink.firstURL(in: text) != nil { return useGoogleMaps(text) }
         searching = true
         status = nil
         PlaceSearch.run(text, near: (lastLocation ?? location.last)?.coordinate) { [weak self] outcome in
@@ -85,6 +86,49 @@ final class NavigationEngine: ObservableObject {
                 self.status = outcome.problems.joined(separator: " ")
             }
         }
+    }
+
+    /// A place shared from Google Maps (Share → Copy, then paste here): navigate to its exact pin.
+    /// Short links are opened first to find the full address with coordinates.
+    func useGoogleMaps(_ shared: String) {
+        guard let url = GoogleMapsLink.firstURL(in: shared) else {
+            status = "That isn't a Google Maps link. In Google Maps tap the place, then Share → Copy."
+            return
+        }
+        let sharedName = GoogleMapsLink.sharedName(in: shared)
+        searching = true
+        status = nil
+        results = []
+        resolve(url) { [weak self] longURL in
+            guard let self else { return }
+            self.searching = false
+            let place = GoogleMapsLink.parse(longURL)
+            let name = sharedName ?? place.name
+            if let lat = place.latitude, let lon = place.longitude {
+                let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+                item.name = name ?? "Google Maps place"
+                self.query = item.name ?? ""
+                self.destination = item
+                self.calculateRoute()
+            } else if let name {
+                // Some links carry only a name; search for it instead.
+                self.query = name
+                self.search()
+            } else {
+                self.status = "Couldn't read a location from that link. Try sharing the place again from Google Maps."
+            }
+        }
+    }
+
+    /// Follows maps.app.goo.gl redirects to the full Google Maps URL.
+    private func resolve(_ url: URL, completion: @escaping (URL) -> Void) {
+        guard GoogleMapsLink.needsResolving(url) else { return completion(url) }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            let final = response?.url ?? url
+            DispatchQueue.main.async { completion(final) }
+        }.resume()
     }
 
     func choose(_ place: Place) {

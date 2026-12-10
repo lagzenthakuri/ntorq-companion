@@ -35,10 +35,23 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(HealthRules.battery(12.0), .attention)
         XCTAssertEqual(HealthRules.battery(11.5), .warning)
         XCTAssertEqual(HealthRules.engineTemp(81), .good)
-        XCTAssertEqual(HealthRules.engineTemp(120), .warning)
+        XCTAssertEqual(HealthRules.engineTemp(115), .good)      // normal for an air-cooled engine after a ride
+        XCTAssertEqual(HealthRules.engineTemp(128), .attention)
+        XCTAssertEqual(HealthRules.engineTemp(140), .warning)
         XCTAssertEqual(HealthRules.fuel(4), .good)
         XCTAssertEqual(HealthRules.fuel(1), .warning)
         XCTAssertEqual(HealthRules.batteryNote(14.0), "Charging (engine on)")
         XCTAssertEqual(HealthRules.batteryNote(11.0), "Low, check battery")
+    }
+
+    func testSustainedAlarmIgnoresCrankingDip() {
+        let t = Date(timeIntervalSince1970: 0)
+        var a = SustainedAlarm(seconds: 120)
+        XCTAssertFalse(a.update(bad: true, at: t))                          // 11.2 V while cranking
+        XCTAssertFalse(a.update(bad: false, at: t.addingTimeInterval(3)))   // engine running, 14 V
+        XCTAssertFalse(a.update(bad: true, at: t.addingTimeInterval(200)))
+        XCTAssertFalse(a.update(bad: true, at: t.addingTimeInterval(300)))
+        XCTAssertTrue(a.update(bad: true, at: t.addingTimeInterval(320)))   // low for 2 min: real
+        XCTAssertFalse(a.update(bad: true, at: t.addingTimeInterval(500)))  // only once
     }
 }

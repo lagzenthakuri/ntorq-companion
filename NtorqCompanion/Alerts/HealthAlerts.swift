@@ -3,27 +3,29 @@ import Foundation
 import NtorqProtocol
 
 /// Turns scooter readings into inbox warnings (at most once a day per problem).
+/// Battery and temperature must stay bad for a while first, so a voltage dip while the
+/// starter cranks, or one hot reading, doesn't send a notification.
 final class HealthAlerts {
     private var bag: Set<AnyCancellable> = []
+    private var lowBattery = SustainedAlarm(seconds: 120)
+    private var hotEngine = SustainedAlarm(seconds: 120)
 
     init(link: ScooterLink, inbox: Inbox) {
         let day = { Date().formatted(.iso8601.year().month().day()) }
 
         link.$engine.compactMap { $0 }
-            .removeDuplicates { HealthRules.battery($0.batteryVolts) == HealthRules.battery($1.batteryVolts) }
-            .sink { e in
-                guard HealthRules.battery(e.batteryVolts) == .warning else { return }
-                inbox.post(.health, "Scooter battery low",
-                           String(format: "%.1f V. Ride for a while or have the battery checked.", e.batteryVolts),
-                           key: "battery.\(day())", push: true)
-            }
-            .store(in: &bag)
-
-        link.$engine.compactMap { $0 }
-            .filter { HealthRules.engineTemp($0.engineTempC) == .warning }
-            .sink { e in
-                inbox.post(.health, "Engine very hot", "\(e.engineTempC) °C. Stop and let it cool.",
-                           key: "hot.\(day())", push: true)
+            .sink { [weak self] e in
+                guard let self else { return }
+                let now = Date()
+                if self.lowBattery.update(bad: HealthRules.battery(e.batteryVolts) == .warning, at: now) {
+                    inbox.post(.health, "Scooter battery low",
+                               String(format: "%.1f V for over 2 minutes. Ride for a while or have the battery checked.", e.batteryVolts),
+                               key: "battery.\(day())", push: true)
+                }
+                if self.hotEngine.update(bad: HealthRules.engineTemp(e.engineTempC) == .warning, at: now) {
+                    inbox.post(.health, "Engine very hot", "\(e.engineTempC) °C for over 2 minutes. Stop and let it cool.",
+                               key: "hot.\(day())", push: true)
+                }
             }
             .store(in: &bag)
 

@@ -62,8 +62,14 @@ final class RideTracker: ObservableObject {
 
     func scooter(connected: Bool) {
         scooterConnected = connected
-        if !connected { arm() }
-        updateGPS()
+        if !connected {
+            arm()
+            // Ignition off ends the ride after a short grace period; check then even if
+            // GPS has gone quiet (indoors) and the 30 s timer hasn't fired yet.
+            let grace = detector.rules.disconnectGraceSeconds + 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + grace) { [weak self] in self?.tick() }
+        }
+        tick()
     }
 
     func startManually() {

@@ -100,7 +100,38 @@ final class RideDetectorTests: XCTestCase {
         var d = RideDetector()
         _ = feed(&d, kph: 30, from: 0, to: 30, connected: true)
         _ = feed(&d, kph: 0, from: 100, to: 100, connected: true)
-        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(280), scooterConnected: false), .end(t0.addingTimeInterval(100)))
+        XCTAssertNil(d.tick(at: t0.addingTimeInterval(120), scooterConnected: false))   // just went
+        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(185), scooterConnected: false), .end(t0.addingTimeInterval(100)))
+    }
+
+    /// The reported bug: ignition off, then walking indoors at 4-5 km/h with poor GPS.
+    func testWalkingAwayAfterIgnitionOffEndsAtDisconnect() {
+        var d = RideDetector()
+        _ = feed(&d, kph: 30, from: 0, to: 300, connected: true)
+        XCTAssertEqual(feed(&d, kph: 5, from: 301, to: 360, connected: false), [])        // grace period
+        XCTAssertEqual(feed(&d, kph: 5, from: 361, to: 361, connected: false), [.end(t0.addingTimeInterval(301))])
+        XCTAssertEqual(d.state, .idle)
+    }
+
+    func testIndoorsWithBadGpsStillEndsByTick() {
+        var d = RideDetector()
+        _ = feed(&d, kph: 30, from: 0, to: 100, connected: true)
+        _ = feed(&d, kph: 4, from: 101, to: 101, connected: false, accuracy: 120)
+        XCTAssertEqual(d.tick(at: t0.addingTimeInterval(170), scooterConnected: false), .end(t0.addingTimeInterval(101)))
+    }
+
+    func testBriefBluetoothDropWhileRidingKeepsRide() {
+        var d = RideDetector()
+        _ = feed(&d, kph: 30, from: 0, to: 100, connected: true)
+        XCTAssertEqual(feed(&d, kph: 30, from: 101, to: 140, connected: false), [])
+        XCTAssertEqual(feed(&d, kph: 30, from: 141, to: 400, connected: true), [])
+        XCTAssertEqual(d.state, .riding)
+    }
+
+    func testRideWithoutScooterIgnoresBluetooth() {
+        var d = RideDetector()
+        _ = feed(&d, kph: 30, from: 0, to: 400)
+        XCTAssertEqual(d.state, .riding)
     }
 
     func testManual() {
