@@ -13,31 +13,39 @@ struct NavigateView: View {
             VStack(spacing: 0) {
                 Map(position: $camera) {
                     UserAnnotation()
-                    if let route = nav.route {
-                        MapPolyline(route.polyline).stroke(.blue, lineWidth: 6)
+                    if let line = nav.routeLine {
+                        MapPolyline(line).stroke(Theme.accent, lineWidth: 6)
                     }
                     if let d = nav.destination {
                         Marker(d.name ?? "Destination", coordinate: d.placemark.coordinate)
                     }
                 }
                 .frame(height: nav.isNavigating ? 240 : 300)
+                .onChange(of: nav.route) { _, route in
+                    guard route != nil, let line = nav.routeLine, !nav.isNavigating else { return }
+                    let r = line.boundingMapRect
+                    withAnimation { camera = .rect(r.insetBy(dx: -r.width * 0.15 - 300, dy: -r.height * 0.15 - 300)) }
+                }
+                .onChange(of: nav.isNavigating) { _, on in
+                    withAnimation { camera = on ? .userLocation(followsHeading: true, fallback: .automatic)
+                                                : .userLocation(fallback: .automatic) }
+                }
 
                 ScrollView {
                     VStack(spacing: 16) {
                         if !link.isConnected {
                             Label("Not connected to the scooter. Directions will show here, but not on the dashboard until you connect.",
                                   systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(.orange)
+                                .font(.footnote).foregroundStyle(Theme.warning)
                         }
                         if nav.isNavigating {
                             CurrentStepCard()
                         } else if nav.route != nil {
                             RouteCard()
+                        } else if nav.destination != nil {
+                            PendingRouteCard()
                         } else {
                             SearchCard()
-                        }
-                        if let s = nav.status {
-                            Text(s).font(.footnote).foregroundStyle(Theme.secondary)
                         }
                     }
                     .padding()
@@ -77,8 +85,38 @@ private struct SearchCard: View {
                 .buttonStyle(.plain)
                 Divider()
             }
-            Text("Routes come from Apple Maps. iOS does not let other apps read Google Maps' directions; you can still open Google Maps for voice once navigation starts.")
+            if let s = nav.status { Text(s).font(.footnote).foregroundStyle(Theme.secondary) }
+            Text("Routes come from Apple Maps, or OpenStreetMap where Apple has no directions (like Nepal). Google Maps can't share its directions with other apps, but you can open it for voice once navigation starts.")
                 .font(.caption).foregroundStyle(Theme.secondary)
+        }
+    }
+}
+
+/// A place is chosen but there is no route yet: finding one, or it failed.
+private struct PendingRouteCard: View {
+    @EnvironmentObject private var nav: NavigationEngine
+
+    var body: some View {
+        Card(title: nav.destination?.name ?? "Destination") {
+            if nav.routing {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Finding a route…").foregroundStyle(Theme.secondary)
+                }
+            } else {
+                Label("No route found", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                if let s = nav.status { Text(s).font(.footnote).foregroundStyle(Theme.secondary) }
+                Button { nav.retryRoute() } label: {
+                    Label("Try again", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                Button { nav.openInGoogleMaps() } label: {
+                    Label("Open in Google Maps", systemImage: "map").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+            Button("Change destination", role: .destructive) { nav.clearDestination() }
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -93,12 +131,19 @@ private struct RouteCard: View {
                     Stat(value: Format.distance(meters: r.distance), label: "distance")
                     Stat(value: Format.duration(seconds: r.expectedTravelTime), label: "by car (scooter similar)")
                 }
-                ForEach(Array(r.steps.filter { !$0.instructions.isEmpty }.prefix(4).enumerated()), id: \.offset) { _, step in
+                ForEach(Array(r.steps.prefix(5).enumerated()), id: \.offset) { _, step in
                     HStack {
-                        Image(systemName: ArrowSymbol.name(Maneuver.arrow(for: step.instructions))).frame(width: 24)
-                        Text(step.instructions).font(.subheadline)
+                        Image(systemName: ArrowSymbol.name(Maneuver.arrow(for: step.instruction))).frame(width: 24)
+                        Text(step.instruction).font(.subheadline)
+                        Spacer()
+                        Text(Format.distance(meters: step.distance)).font(.caption).foregroundStyle(Theme.secondary)
                     }
                 }
+                if r.steps.count > 5 {
+                    Text("+ \(r.steps.count - 5) more turns").font(.caption).foregroundStyle(Theme.secondary)
+                }
+                Text(r.source == "OpenStreetMap" ? "Route: © OpenStreetMap contributors" : "Route: Apple Maps")
+                    .font(.caption2).foregroundStyle(Theme.secondary)
             }
             Button { nav.start() } label: {
                 Label("Start navigation", systemImage: "location.north.line.fill").frame(maxWidth: .infinity)
@@ -116,6 +161,7 @@ private struct CurrentStepCard: View {
 
     var body: some View {
         Card(title: "Navigating") {
+            if let s = nav.status { Text(s).font(.footnote).foregroundStyle(Theme.warning) }
             if let c = nav.current {
                 HStack(spacing: 16) {
                     Image(systemName: ArrowSymbol.name(c.arrow))

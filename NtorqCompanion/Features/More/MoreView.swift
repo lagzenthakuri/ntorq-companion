@@ -146,6 +146,8 @@ struct PrivacyView: View {
         List {
             Section {
                 Label("Everything is stored only on this iPhone. No account, no server, no tracking.", systemImage: "iphone")
+            } footer: {
+                Text("Only when you ask for directions: your starting point and destination are sent to Apple Maps, or, where Apple has no directions (like Nepal), to the OpenStreetMap routing service at routing.openstreetmap.de. Nothing else leaves the phone.")
             }
             Section("Export (CSV, opens in Excel / Numbers / Sheets)") {
                 ShareLink(item: DataTools.ridesCSV(rides), preview: SharePreview("Rides")) {

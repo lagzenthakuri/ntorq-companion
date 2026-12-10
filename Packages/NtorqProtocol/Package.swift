@@ -14,6 +14,6 @@ let package = Package(
         .target(name: "NtorqProtocol"),
         .target(name: "RideCore"),
         .testTarget(name: "NtorqProtocolTests", dependencies: ["NtorqProtocol"]),
-        .testTarget(name: "RideCoreTests", dependencies: ["RideCore"]),
+        .testTarget(name: "RideCoreTests", dependencies: ["RideCore", "NtorqProtocol"]),
     ]
 )

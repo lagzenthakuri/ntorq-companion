@@ -24,7 +24,11 @@ final class NavigationEngine: ObservableObject {
     @Published private(set) var results: [MKMapItem] = []
     @Published private(set) var searching = false
     @Published private(set) var destination: MKMapItem?
-    @Published private(set) var route: MKRoute?
+    @Published private(set) var route: RoutePlan? {
+        didSet { routeLine = route?.polyline }
+    }
+    /// Cached line of `route` (drawn on the map, used for the off-route check).
+    @Published private(set) var routeLine: MKPolyline?
     @Published private(set) var isNavigating = false
     @Published private(set) var current: StepInfo?
     @Published private(set) var status: String?
@@ -41,7 +45,7 @@ final class NavigationEngine: ObservableObject {
     private var stepIndex = 0
     private var lastLocation: CLLocation?
     private var lastReroute = Date.distantPast
-    private var routing = false
+    @Published private(set) var routing = false
     private var arrived = false
     /// Bumped on every start so a stale "stop after arriving" timer can't end a new trip.
     private var trip = 0
@@ -82,6 +86,11 @@ final class NavigationEngine: ObservableObject {
         calculateRoute()
     }
 
+    func retryRoute() {
+        status = nil
+        calculateRoute()
+    }
+
     func clearDestination() {
         stop()
         destination = nil
@@ -93,23 +102,28 @@ final class NavigationEngine: ObservableObject {
 
     private func calculateRoute() {
         guard let destination, !routing else { return }
+        guard let origin = (lastLocation ?? location.last)?.coordinate else {
+            status = "Waiting for your location…"
+            location.requestOnce { [weak self] loc in
+                self?.lastLocation = loc
+                self?.calculateRoute()
+            }
+            return
+        }
         routing = true
         status = "Finding route…"
-        let request = MKDirections.Request()
-        request.source = MKMapItem.forCurrentLocation()
-        request.destination = destination
-        request.transportType = .automobile
-        MKDirections(request: request).calculate { [weak self] response, error in
+        RouteService.plan(from: origin, to: destination) { [weak self] result in
             guard let self else { return }
             self.routing = false
-            guard let route = response?.routes.first else {
-                self.status = "No route: \(error?.localizedDescription ?? "Apple Maps has no road data here")."
-                return
+            switch result {
+            case .success(let plan):
+                self.route = plan
+                self.stepIndex = plan.steps.firstIndex { $0.distance > 0 } ?? 0
+                self.status = nil
+                if self.isNavigating, let loc = self.lastLocation { self.update(with: loc) }
+            case .failure(let error):
+                self.status = "No route found. \(error.localizedDescription)"
             }
-            self.route = route
-            self.stepIndex = route.steps.firstIndex { $0.distance > 0 && !$0.instructions.isEmpty } ?? 0
-            self.status = nil
-            if self.isNavigating, let loc = self.lastLocation { self.update(with: loc) }
         }
     }
 
@@ -147,13 +161,13 @@ final class NavigationEngine: ObservableObject {
     }
 
     private func update(with location: CLLocation) {
-        guard isNavigating, let route else { return }
+        guard isNavigating, let route, let line = routeLine else { return }
         let steps = route.steps
         let here = MKMapPoint(location.coordinate)
 
         // Off the route: reroute (at most every 20 s, and only on a decent fix).
         if location.horizontalAccuracy < 30,
-           Self.distance(from: here, to: route.polyline) > Self.offRouteMeters,
+           Self.distance(from: here, to: line) > Self.offRouteMeters,
            Date().timeIntervalSince(lastReroute) > 20 {
             lastReroute = Date()
             status = "Rerouting…"
@@ -185,14 +199,14 @@ final class NavigationEngine: ObservableObject {
         // Step i's distance runs from its manoeuvre to the next one.
         let remaining = toStep + Int(steps[stepIndex...].reduce(0) { $0 + $1.distance })
         let eta = route.distance > 0 ? Int(route.expectedTravelTime * Double(remaining) / route.distance / 60) : 0
-        let next = stepIndex + 1 < steps.count ? steps[stepIndex + 1].instructions : nil
+        let next = stepIndex + 1 < steps.count ? steps[stepIndex + 1].instruction : nil
 
-        let arrow = Maneuver.arrow(for: step.instructions)
-        current = StepInfo(instruction: step.instructions, arrow: arrow,
+        let arrow = Maneuver.arrow(for: step.instruction)
+        current = StepInfo(instruction: step.instruction, arrow: arrow,
                            distanceMeters: toStep, next: next, remainingMeters: remaining, etaMinutes: eta)
         status = nil
-        var msg = message(action: Maneuver.action(for: step.instructions),
-                          street: Maneuver.street(for: step.instructions),
+        var msg = message(action: Maneuver.action(for: step.instruction),
+                          street: Maneuver.street(for: step.instruction),
                           arrow: arrow, distance: toStep)
         msg.remainingMeters = remaining
         msg.etaMinutes = eta
@@ -204,10 +218,8 @@ final class NavigationEngine: ObservableObject {
                                      distanceMeters: max(0, distance), mode: .navigation)
     }
 
-    /// The manoeuvre happens at the first point of the step's polyline.
-    private func distanceToStart(of step: MKRoute.Step, from here: MKMapPoint) -> CLLocationDistance {
-        guard step.polyline.pointCount > 0 else { return .greatestFiniteMagnitude }
-        return here.distance(to: step.polyline.points()[0])
+    private func distanceToStart(of step: RoutePlan.Step, from here: MKMapPoint) -> CLLocationDistance {
+        here.distance(to: MKMapPoint(CLLocationCoordinate2D(latitude: step.latitude, longitude: step.longitude)))
     }
 
     /// Shortest distance from a point to the route line (to each segment, not just its corners:
