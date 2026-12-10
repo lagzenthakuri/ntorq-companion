@@ -6,7 +6,7 @@ struct NtorqCompanionApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ConnectionView().environmentObject(link)
+            HomeView().environmentObject(link)
         }
     }
 }

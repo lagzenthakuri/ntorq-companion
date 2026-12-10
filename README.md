@@ -7,7 +7,31 @@ Protocol background was studied from the Android project
 [TVSRideCompanion](https://github.com/athulkrishna2015/TVSRideCompanion), with thanks to its author.
 No code from it is included; this is an independent Swift implementation. See `Documentation/PROTOCOL.md`.
 
-## Task 003: keepalive test
+## Task 004: show your own text on the dashboard
+
+The app is now three simple steps on one screen:
+
+1. **Connect**: tap Connect, tap your scooter (named `TVS` + numbers). Next time it reconnects on its own.
+   The connection is kept alive automatically (keepalive every 2 s).
+2. **Show text on the dashboard**: type line 1 and line 2, pick an arrow and a distance, tap **Show on dashboard**.
+   It is sent the way the official app sends navigation (control frame + text lines, every 1.5 s) until you tap **Stop**.
+   The dashboard can only draw A–Z, 0–9 and `+ - < > ^`; the app shows what will actually be sent.
+3. **From the scooter**: what the dashboard sends back.
+
+The technical log (top-right icon) has the full timeline and a share button.
+
+Allowed messages are limited to `Outbound` (keepalive, navigation control, navigation text) and CI fails if
+that list changes or anything sends outside `ClusterWriter`.
+
+### Test procedure
+1. Force-quit TVS Connect Nepal. Scooter parked, ignition ON.
+2. Connect. Check it stays "Connected" for more than 30 s.
+3. Tap **Try: HELLO** → **Show on dashboard**. Photograph the dashboard.
+4. Tap **Try: TAKE RIGHT** → **Update**. Photograph again. Try a different arrow and distance.
+5. Tap **Stop**: does the dashboard return to normal?
+6. Share the technical log.
+
+## Task 003: keepalive test (superseded by Task 004)
 
 **Task 002 result (2026 Race XP):** the dashboard advertises as `TVS…`, exposes the same TVS service
 (`5456534D-…`, write `5352`, notify `5354`) as the Ntorq 125, and needs no iOS pairing. It sent one all-zero

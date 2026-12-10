@@ -2,16 +2,16 @@ import CoreBluetooth
 import Foundation
 import NtorqProtocol
 
-/// Connects to the cluster, listens, and (Task 003) optionally sends the keepalive.
+/// Bluetooth link to the TVS dashboard.
 ///
-/// Apart from the standard request to enable notifications, the only thing ever sent is
-/// the keepalive, and only while the user has switched it on. All sending goes through
-/// `ClusterWriter`; CI enforces that.
+/// Connect → keepalive every 2 s (keeps the link up) → optionally show text, sent the
+/// way the official app sends navigation: a control frame plus text lines every 1.5 s.
+/// All sending goes through `ClusterWriter`, which can only send `Outbound` messages.
 final class ScooterLink: NSObject, ObservableObject {
 
     enum Phase: Equatable {
         case starting, bluetoothOff, unauthorized, unsupported
-        case idle, scanning, connecting(String), discovering, listening, disconnected
+        case idle, scanning, connecting(String), settingUp, connected, disconnected
     }
 
     struct Found: Identifiable, Equatable {
@@ -24,70 +24,97 @@ final class ScooterLink: NSObject, ObservableObject {
     }
 
     struct Entry: Identifiable {
-        enum Kind { case info, gatt, frame, sent, error }
+        enum Kind: String { case info, gatt, received, sent, error }
         let id = UUID()
         let time: Date
-        /// Seconds since the current connection was made, if connected.
         let elapsed: TimeInterval?
         let kind: Kind
         let text: String
 
         var display: String {
-            (elapsed.map { String(format: "+%.1fs ", $0) } ?? "") + text
+            (elapsed.map { String(format: "+%.1fs  ", $0) } ?? "") + text
         }
     }
 
+    /// What the user wants on the dashboard.
+    struct DashboardMessage: Equatable {
+        var line1 = "HELLO"
+        var line2 = "FROM IPHONE"
+        var arrow: Arrow = .straight
+        var distanceMeters = 200
+    }
+
+    // MARK: Published state
+
     @Published private(set) var phase: Phase = .starting
+    @Published private(set) var connectedName: String?
     @Published private(set) var found: [Found] = []
     @Published private(set) var log: [Entry] = []
-    @Published private(set) var challengeCount = 0
-    @Published private(set) var frameCount = 0
+    @Published private(set) var receivedCount = 0
     @Published private(set) var sentCount = 0
+    @Published private(set) var recentReceived: [(time: Date, frame: InboundFrame)] = []
+    @Published private(set) var lastDropAfter: TimeInterval?
+    /// The message currently being shown on the dashboard, or nil.
+    @Published private(set) var showing: DashboardMessage?
     @Published var showAllDevices = false
-    /// Off by default. When on and listening, a keepalive goes out every 2 s.
-    @Published var keepaliveEnabled = false {
+    /// On by default: without it the dashboard drops the link.
+    @Published var keepaliveEnabled = true {
         didSet {
-            note(.info, "Keepalive \(keepaliveEnabled ? "ON" : "OFF")")
-            updateKeepaliveTimer()
+            guard keepaliveEnabled != oldValue else { return }
+            note(.info, "Keepalive \(keepaliveEnabled ? "on" : "off")")
+            restartKeepalive()
         }
     }
+
+    // MARK: Private
 
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var target: CBPeripheral?
+    private var writer: ClusterWriter?
+    private var connectedAt: Date?
+    private var keepaliveTimer: Timer?
+    private var dashboardTimer: Timer?
+    private var keepaliveTicks = 0
+    private var dashboardTicks = 0
+
     private let serviceUUID = CBUUID(string: NtorqGatt.service)
     private let notifyUUID = CBUUID(string: NtorqGatt.notify)
     private let writeUUID = CBUUID(string: NtorqGatt.write)
-    private var writer: ClusterWriter?
-    private var keepaliveTimer: Timer?
-    private var connectedAt: Date?
+    private let savedScooterKey = "savedScooterId"
+
+    private var savedScooterId: UUID? {
+        get { UserDefaults.standard.string(forKey: savedScooterKey).flatMap(UUID.init) }
+        set { UserDefaults.standard.set(newValue?.uuidString, forKey: savedScooterKey) }
+    }
 
     override init() {
         super.init()
-        // Main queue: every delegate callback lands where @Published can be mutated.
         central = CBCentralManager(delegate: self, queue: nil)
     }
+
+    var isConnected: Bool { phase == .connected }
 
     var visibleDevices: [Found] {
         let list = showAllDevices ? found : found.filter(\.likely)
         return list.sorted { ($0.likely ? 1 : 0, $0.rssi) > ($1.likely ? 1 : 0, $1.rssi) }
     }
 
-    // MARK: - Actions
+    // MARK: - Connection actions
 
+    /// Starts searching. Reconnects on its own to the scooter used last time.
     func startScan() {
         guard central.state == .poweredOn else { return }
         found.removeAll()
-        // A cluster already linked to TVS Connect may not advertise; list it anyway.
         for p in central.retrieveConnectedPeripherals(withServices: [serviceUUID]) {
             remember(p, rssi: 0, advertisesService: true, alreadyConnected: true)
-            note(.info, "Already connected to iOS: \(p.name ?? "unnamed") \(p.identifier)")
+            note(.info, "Already linked to this iPhone: \(p.name ?? "unnamed")")
+            if p.identifier == savedScooterId { return connect(id: p.identifier) }
         }
-        // nil = every device; the TVS service may not be in the advertisement.
         central.scanForPeripherals(withServices: nil,
                                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         phase = .scanning
-        note(.info, "Scanning…")
+        note(.info, "Searching…")
     }
 
     func stopScan() {
@@ -95,39 +122,109 @@ final class ScooterLink: NSObject, ObservableObject {
         if phase == .scanning { phase = .idle }
     }
 
-    func connect(_ device: Found) {
-        guard let p = peripherals[device.id] else { return }
+    func connect(id: UUID) {
+        guard let p = peripherals[id] else { return }
         central.stopScan()
         target = p
         p.delegate = self
-        phase = .connecting(device.name)
-        note(.info, "Connecting to \(device.name) (\(device.id))")
+        let name = found.first { $0.id == id }?.name ?? p.name ?? "scooter"
+        phase = .connecting(name)
+        note(.info, "Connecting to \(name)")
         central.connect(p)
     }
 
     func disconnect() {
+        if showing != nil { stopShowing() }
         if let p = target { central.cancelPeripheralConnection(p) }
     }
 
+    func forgetScooter() { savedScooterId = nil }
+
+    // MARK: - Dashboard text
+
+    /// Shows (or updates) a message. It is re-sent every 1.5 s until `stopShowing()`.
+    func show(_ message: DashboardMessage) {
+        guard isConnected else { return }
+        let isNew = showing == nil
+        showing = message
+        dashboardTicks = 0
+        note(.info, "\(isNew ? "Showing" : "Updated"): \"\(DashboardText.sanitize(message.line1))\" / \"\(DashboardText.sanitize(message.line2))\", arrow \(message.arrow), \(message.distanceMeters) m")
+        dashboardTimer?.invalidate()
+        sendDashboard()
+        dashboardTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            self?.sendDashboard()
+        }
+    }
+
+    func stopShowing() {
+        dashboardTimer?.invalidate()
+        dashboardTimer = nil
+        guard showing != nil else { return }
+        showing = nil
+        send(.navControl(.stop), log: true)
+        note(.info, "Stopped showing text")
+    }
+
+    private func sendDashboard() {
+        guard let msg = showing else { return }
+        let line2 = DashboardText.sanitize(msg.line2)
+        let rows = line2.isEmpty ? 1 : 2
+        let logThis = dashboardTicks == 0          // log the first send of each message only
+        send(.navControl(NavControl(distanceMeters: msg.distanceMeters, arrow: msg.arrow,
+                                    rows: rows, active: true)), log: logThis)
+        send(.navText(msg.line1, .primary), log: logThis)
+        if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
+        dashboardTicks += 1
+    }
+
+    // MARK: - Keepalive
+
+    private func restartKeepalive() {
+        keepaliveTimer?.invalidate()
+        keepaliveTimer = nil
+        guard keepaliveEnabled, writer != nil, isConnected else { return }
+        keepaliveTicks = 0
+        sendKeepalive()
+        keepaliveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.sendKeepalive()
+        }
+    }
+
+    private func sendKeepalive() {
+        send(.keepalive(Date()), log: keepaliveTicks % 15 == 0)   // log every 30 s
+        keepaliveTicks += 1
+    }
+
+    // MARK: - Sending
+
+    private func send(_ message: Outbound, log logIt: Bool) {
+        guard let writer else { return }
+        if let bytes = writer.send(message) {
+            sentCount += 1
+            if logIt { note(.sent, "Sent \(message.name): \(InboundFrame(bytes).hex)") }
+        } else {
+            note(.error, "Skipped \(message.name): iOS send buffer full")
+        }
+    }
+
+    // MARK: - Log
+
     func clearLog() {
         log.removeAll()
-        challengeCount = 0
-        frameCount = 0
+        recentReceived.removeAll()
+        receivedCount = 0
         sentCount = 0
     }
 
-    /// Plain-text log for sharing: one line per entry, tab-separated.
     func exportText() -> String {
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let header = "# Ntorq Companion capture\n# received=\(frameCount) challenges=\(challengeCount) sent=\(sentCount)\n"
+        let header = "# Ntorq Companion log\n# received=\(receivedCount) sent=\(sentCount)\n"
         return header + log.map { e in
             let el = e.elapsed.map { String(format: "%.2f", $0) } ?? "-"
-            return "\(fmt.string(from: e.time))\t+\(el)s\t\(e.kind)\t\(e.text)"
+            return "\(fmt.string(from: e.time))\t+\(el)s\t\(e.kind.rawValue)\t\(e.text)"
         }.joined(separator: "\n")
     }
-
-    // MARK: - Helpers
 
     private func note(_ kind: Entry.Kind, _ text: String) {
         let now = Date()
@@ -137,7 +234,7 @@ final class ScooterLink: NSObject, ObservableObject {
 
     private func remember(_ p: CBPeripheral, rssi: Int, advertisesService: Bool, alreadyConnected: Bool, advName: String? = nil) {
         peripherals[p.identifier] = p
-        let name = advName ?? p.name ?? "unnamed"
+        let name = advName ?? p.name ?? "Unnamed device"
         if let i = found.firstIndex(where: { $0.id == p.identifier }) {
             found[i].rssi = rssi
             found[i].name = name
@@ -148,26 +245,16 @@ final class ScooterLink: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Keepalive
-
-    private func updateKeepaliveTimer() {
-        keepaliveTimer?.invalidate()
-        keepaliveTimer = nil
-        guard keepaliveEnabled, writer != nil, phase == .listening else { return }
-        sendKeepalive()
-        keepaliveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            self?.sendKeepalive()
-        }
-    }
-
-    private func sendKeepalive() {
-        guard let writer else { return }
-        if let frame = writer.sendKeepalive() {
-            sentCount += 1
-            note(.sent, "SENT keepalive: \(InboundFrame(frame).hex)")
-        } else {
-            note(.error, "Keepalive skipped: iOS send buffer full")
-        }
+    private func linkDropped(_ reason: String?) {
+        keepaliveTimer?.invalidate(); keepaliveTimer = nil
+        dashboardTimer?.invalidate(); dashboardTimer = nil
+        showing = nil
+        lastDropAfter = connectedAt.map { Date().timeIntervalSince($0) }
+        note(reason == nil ? .info : .error, "Disconnected" + (reason.map { ": \($0)" } ?? ""))
+        writer = nil
+        connectedAt = nil
+        connectedName = nil
+        phase = .disconnected
     }
 
     private static func describe(_ props: CBCharacteristicProperties) -> String {
@@ -177,7 +264,6 @@ final class ScooterLink: NSObject, ObservableObject {
         if props.contains(.writeWithoutResponse) { out.append("writeNoResp") }
         if props.contains(.notify) { out.append("notify") }
         if props.contains(.indicate) { out.append("indicate") }
-        if props.contains(.authenticatedSignedWrites) { out.append("signedWrite") }
         return out.isEmpty ? "none" : out.joined(separator: ",")
     }
 }
@@ -200,32 +286,27 @@ extension ScooterLink: CBCentralManagerDelegate {
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
         let advName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
-        let isNew = peripherals[peripheral.identifier] == nil
         remember(peripheral, rssi: RSSI.intValue, advertisesService: services.contains(serviceUUID),
                  alreadyConnected: false, advName: advName)
-        if isNew, NtorqGatt.looksLikeCluster(name: advName ?? peripheral.name) || services.contains(serviceUUID) {
-            note(.info, "Candidate: \(advName ?? peripheral.name ?? "unnamed") RSSI \(RSSI) services \(services.map(\.uuidString))")
+        if phase == .scanning, peripheral.identifier == savedScooterId {
+            note(.info, "Found your scooter again")
+            connect(id: peripheral.identifier)
         }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         connectedAt = Date()
-        phase = .discovering
-        note(.info, "Connected. Discovering all services…")
-        peripheral.discoverServices(nil)   // all of them: the full map is research data
+        phase = .settingUp
+        note(.info, "Connected. Setting up…")
+        peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        phase = .disconnected
-        note(.error, "Connect failed: \(error?.localizedDescription ?? "unknown")")
+        linkDropped("could not connect (\(error?.localizedDescription ?? "unknown"))")
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        note(error == nil ? .info : .error, "Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
-        phase = .disconnected
-        writer = nil
-        connectedAt = nil
-        updateKeepaliveTimer()
+        linkDropped(error?.localizedDescription)
     }
 }
 
@@ -237,10 +318,10 @@ extension ScooterLink: CBPeripheralDelegate {
         if let error { return note(.error, "Service discovery: \(error.localizedDescription)") }
         let services = peripheral.services ?? []
         if !services.contains(where: { $0.uuid == serviceUUID }) {
-            note(.error, "TVS service \(NtorqGatt.service) NOT found on this device")
+            note(.error, "This device has no TVS dashboard service")
         }
         for s in services {
-            note(.gatt, "Service \(s.uuid.uuidString)\(s.uuid == serviceUUID ? "  <- TVS" : "")")
+            note(.gatt, "Service \(s.uuid.uuidString)\(s.uuid == serviceUUID ? "  (TVS)" : "")")
             peripheral.discoverCharacteristics(nil, for: s)
         }
     }
@@ -253,8 +334,6 @@ extension ScooterLink: CBPeripheralDelegate {
                 writer = ClusterWriter(peripheral: peripheral, characteristic: c)
             }
             let listenable = c.properties.contains(.notify) || c.properties.contains(.indicate)
-            // Subscribe to the TVS notify characteristic. Other notifiers in the TVS service
-            // are subscribed too, since we're mapping what this cluster actually sends.
             if listenable, c.uuid == notifyUUID || service.uuid == serviceUUID {
                 peripheral.setNotifyValue(true, for: c)
             }
@@ -263,27 +342,28 @@ extension ScooterLink: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
         if let error {
-            // Insufficient authentication/encryption here means the cluster wants iOS pairing.
-            return note(.error, "Subscribe \(c.uuid.uuidString) failed: \(error.localizedDescription)")
+            return note(.error, "Could not listen to \(c.uuid.uuidString): \(error.localizedDescription)")
         }
-        phase = .listening
-        note(.info, "Listening on \(c.uuid.uuidString) (notifying=\(c.isNotifying))")
-        updateKeepaliveTimer()
+        guard c.uuid == notifyUUID, phase != .connected else { return }
+        phase = .connected
+        connectedName = found.first { $0.id == peripheral.identifier }?.name ?? peripheral.name
+        savedScooterId = peripheral.identifier
+        note(.info, "Ready")
+        restartKeepalive()
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        if let error { return note(.error, "Value \(c.uuid.uuidString): \(error.localizedDescription)") }
+        if let error { return note(.error, "Receive \(c.uuid.uuidString): \(error.localizedDescription)") }
         guard let data = c.value else { return }
         let frame = InboundFrame([UInt8](data))
-        frameCount += 1
-        if case .challenge = frame.kind { challengeCount += 1 }
+        receivedCount += 1
+        recentReceived.insert((Date(), frame), at: 0)
+        if recentReceived.count > 5 { recentReceived.removeLast() }
         let shape = frame.isWellFormed ? "" : "  [len \(frame.bytes.count), not 20/0xFF]"
-        let src = c.uuid == notifyUUID ? "" : " via \(c.uuid.uuidString)"
-        note(.frame, "\(frame.label)\(src): \(frame.hex)\(shape)")
+        note(.received, "Received \(frame.label): \(frame.hex)\(shape)")
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        // Only called for with-response sends.
-        if let error { note(.error, "Send to \(c.uuid.uuidString) failed: \(error.localizedDescription)") }
+        if let error { note(.error, "Send failed: \(error.localizedDescription)") }
     }
 }

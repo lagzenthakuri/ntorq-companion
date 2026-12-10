@@ -7,24 +7,22 @@ on:
 
 jobs:
   send-guard:
-    # Task 003: the app may send the keepalive and nothing else, only from ClusterWriter.
+    # The app may only send Outbound messages (keepalive, nav control, nav text), only from ClusterWriter.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Only ClusterWriter sends, and only the keepalive
+      - name: Only ClusterWriter sends, and only Outbound messages
         run: |
           W=NtorqCompanion/Bluetooth/ClusterWriter.swift
+          O=Packages/NtorqProtocol/Sources/NtorqProtocol/Outbound.swift
           others=$(grep -rln "writeValue" NtorqCompanion/ | grep -vx "$W" || true)
-          if [ -n "$others" ]; then
-            echo "::error::Sending outside ClusterWriter: $others"; exit 1
-          fi
-          if [ "$(grep -c "writeValue" "$W")" != "1" ]; then
-            echo "::error::ClusterWriter must send from exactly one place"; exit 1
-          fi
-          if grep -n "Data(" "$W" | grep -v "Data(frame)"; then
-            echo "::error::ClusterWriter may only send the keepalive frame"; exit 1
-          fi
-          grep -q "let frame = Keepalive.build" "$W" || { echo "::error::frame must come from Keepalive.build"; exit 1; }
+          if [ -n "$others" ]; then echo "::error::Sending outside ClusterWriter: $others"; exit 1; fi
+          if [ "$(grep -c "writeValue" "$W")" != "1" ]; then echo "::error::ClusterWriter must send from exactly one place"; exit 1; fi
+          if grep -n "Data(" "$W" | grep -v "Data(frame)"; then echo "::error::ClusterWriter may only send the Outbound frame"; exit 1; fi
+          grep -q "let frame = message.bytes" "$W" || { echo "::error::frame must come from Outbound.bytes"; exit 1; }
+          cases=$(grep -cE '^\s+case [a-zA-Z]+\(' "$O")
+          if [ "$cases" != "3" ]; then echo "::error::Outbound has $cases cases; expected 3 (keepalive, navControl, navText). Review before widening."; exit 1; fi
+          if grep -rn "findMy\|0x5B, 0x52\|calibration" NtorqCompanion/ Packages/NtorqProtocol/Sources/; then echo "::error::forbidden frame referenced"; exit 1; fi
 
   protocol-tests:
     runs-on: ubuntu-latest

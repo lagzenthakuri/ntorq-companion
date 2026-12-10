@@ -33,7 +33,7 @@ public struct InboundFrame: Equatable, Sendable {
         0x19: "economy/range",
         0x23: "id23",
         0x29: "wifi password",
-        0x37: "calibration",
+        0x37: "settings reply",
         0x54: "music button",
         0x6B: "dialer button",
         0x6D: "id6D",
