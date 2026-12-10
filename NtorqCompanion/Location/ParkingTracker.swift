@@ -63,14 +63,8 @@ final class ParkingTracker: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
-    func walkThere() {
-        guard let spot else { return }
-        let item = MKMapItem(placemark: MKPlacemark(coordinate: spot.coordinate))
-        item.name = "My scooter"
-        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-    }
-
-    /// Walking directions in Google Maps (the app if installed, otherwise the website).
+    /// Walking directions to the scooter in Google Maps (the app if installed, otherwise
+    /// google.com/maps in Safari).
     func walkThereInGoogleMaps() {
         guard let spot else { return }
         let c = "\(spot.latitude),\(spot.longitude)"
