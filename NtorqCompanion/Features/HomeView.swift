@@ -162,11 +162,21 @@ private struct SendCard: View {
 
     var body: some View {
         Card(step: 2, title: "Show text on the dashboard") {
+            Picker("Send as", selection: $message.mode) {
+                ForEach(ScooterLink.TextMode.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text(message.mode == .navigation
+                 ? "Navigation: arrow + distance + text, like Google Maps directions."
+                 : "Message: plain text rows, the channel used for caller name / notifications. Try this if Navigation shows nothing.")
+                .font(.caption).foregroundStyle(.secondary)
+
             DashboardPreview(message: message, live: link.showing != nil)
 
             LineField(title: "Line 1", text: $message.line1, fits: DashboardText.line1Width)
             LineField(title: "Line 2 (optional)", text: $message.line2, fits: DashboardText.line2Width)
 
+            if message.mode == .navigation {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Arrow").font(.subheadline.weight(.medium))
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -193,11 +203,12 @@ private struct SendCard: View {
             Stepper(value: $message.distanceMeters, in: 0...9950, step: 50) {
                 Text("Distance: **\(message.distanceMeters) m**")
             }
+            }
 
             HStack {
                 Text("Try:").font(.subheadline).foregroundStyle(.secondary)
-                Button("HELLO") { message = .init(line1: "HELLO", line2: "FROM IPHONE", arrow: .straight, distanceMeters: 200) }
-                Button("TAKE RIGHT") { message = .init(line1: "TAKE RIGHT", line2: "KANTIPATH", arrow: .right, distanceMeters: 300) }
+                Button("HELLO") { message = .init(line1: "HELLO", line2: "FROM IPHONE", arrow: .straight, distanceMeters: 200, mode: message.mode) }
+                Button("TAKE RIGHT") { message = .init(line1: "TAKE RIGHT", line2: "KANTIPATH", arrow: .right, distanceMeters: 300, mode: message.mode) }
             }
             .buttonStyle(.bordered).controlSize(.small)
 
@@ -266,21 +277,32 @@ private struct ReceivedCard: View {
     @EnvironmentObject private var link: ScooterLink
 
     var body: some View {
-        Card(step: 3, title: "From the scooter") {
-            HStack {
-                Stat(value: "\(link.receivedCount)", label: "messages received")
-                Stat(value: "\(link.sentCount)", label: "messages sent")
-            }
-            if link.recentReceived.isEmpty {
-                Text("Nothing received yet. Speed, fuel and odometer data should appear here once the scooter starts talking.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else {
-                ForEach(Array(link.recentReceived.enumerated()), id: \.offset) { _, item in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.frame.label).font(.subheadline.weight(.medium))
-                        Text(item.frame.hex).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+        Card(step: 3, title: "Scooter data (live)") {
+            if let s = link.speedometer {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        Stat(value: "\(s.speedKph) km/h", label: "Speed")
+                        Stat(value: String(format: "%.1f km", s.distanceKm), label: "Trip / odometer (as shown)")
+                    }
+                    GridRow {
+                        Stat(value: "\(s.fuelBars)/6", label: "Fuel bars")
+                        Stat(value: s.ignitionText, label: "Ignition")
                     }
                 }
+            } else {
+                Text(link.isConnected ? "Waiting for data…" : "Connect to see speed, distance and fuel.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Divider()
+            Text("Messages to the dashboard").font(.subheadline.weight(.medium))
+            HStack {
+                Stat(value: "\(link.acceptedCount)", label: "accepted")
+                Stat(value: "\(link.rejectedCount)", label: "refused")
+                Stat(value: "\(link.receivedCount)", label: "received")
+            }
+            if let why = link.lastRejection {
+                Text("Last refusal: \(why)").font(.caption).foregroundStyle(.red)
             }
         }
     }

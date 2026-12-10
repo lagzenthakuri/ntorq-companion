@@ -7,6 +7,24 @@ Protocol background was studied from the Android project
 [TVSRideCompanion](https://github.com/athulkrishna2015/TVSRideCompanion), with thanks to its author.
 No code from it is included; this is an independent Swift implementation. See `Documentation/PROTOCOL.md`.
 
+## Task 005: reliable sending + live data
+
+**Task 004 result:** link stays up with the keepalive (75 s+), the dashboard shows the Bluetooth icon, and the
+scooter streams data (~30 messages/s). `0x10` decodes: bytes 3..5 = 7415 = the 741.5 km the dashboard showed;
+byte 6 = fuel bars; byte 12 = 0x80 when ignition came on. The navigation text did **not** appear; many sends were
+dropped with "send buffer full".
+
+**Task 005:** every send now waits for the dashboard to confirm it (one at a time, newest wins), so the app shows
+**accepted / refused** counts and the refusal reason. Received data is logged only when it changes. Live speed,
+distance, fuel and ignition are shown. A **Send as** switch adds a second text channel to try: **Message**
+(`0x5B 0x4C` / `0x5B 0x63`, the caller-ID/notification rows).
+
+### Test procedure
+1. Start the engine-ready state (ignition ON, "Ignition: On" in the app), side stand down, parked.
+2. Connect. Send as **Navigation** → Try HELLO → Show. Wait 10 s, photo of the dashboard. Note accepted/refused.
+3. Stop. Switch to **Message** → Show. Wait 10 s, photo. Stop.
+4. Share the technical log.
+
 ## Task 004: show your own text on the dashboard
 
 The app is now three simple steps on one screen:

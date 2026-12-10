@@ -20,11 +20,13 @@ struct DashboardPreview: View {
                 }
             }
             HStack(spacing: 14) {
-                VStack(spacing: 4) {
-                    Image(systemName: symbol).font(.system(size: 34, weight: .bold))
-                    Text(distance).font(.system(.caption, design: .monospaced).weight(.bold))
+                if message.mode == .navigation {
+                    VStack(spacing: 4) {
+                        Image(systemName: symbol).font(.system(size: 34, weight: .bold))
+                        Text(distance).font(.system(.caption, design: .monospaced).weight(.bold))
+                    }
+                    .frame(width: 70)
                 }
-                .frame(width: 70)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(line(message.line1, DashboardText.line1Width))
                     Text(line(message.line2, DashboardText.line2Width))

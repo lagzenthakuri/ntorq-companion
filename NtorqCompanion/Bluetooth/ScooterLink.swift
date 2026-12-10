@@ -36,12 +36,20 @@ final class ScooterLink: NSObject, ObservableObject {
         }
     }
 
+    /// How text is sent to the dashboard.
+    enum TextMode: String, CaseIterable, Identifiable {
+        case navigation = "Navigation"
+        case message = "Message"
+        var id: String { rawValue }
+    }
+
     /// What the user wants on the dashboard.
     struct DashboardMessage: Equatable {
         var line1 = "HELLO"
         var line2 = "FROM IPHONE"
         var arrow: Arrow = .straight
         var distanceMeters = 200
+        var mode: TextMode = .navigation
     }
 
     // MARK: Published state
@@ -53,6 +61,12 @@ final class ScooterLink: NSObject, ObservableObject {
     @Published private(set) var receivedCount = 0
     @Published private(set) var sentCount = 0
     @Published private(set) var recentReceived: [(time: Date, frame: InboundFrame)] = []
+    /// Latest decoded speedometer frame.
+    @Published private(set) var speedometer: Speedometer?
+    /// Sends the dashboard confirmed / refused.
+    @Published private(set) var acceptedCount = 0
+    @Published private(set) var rejectedCount = 0
+    @Published private(set) var lastRejection: String?
     @Published private(set) var lastDropAfter: TimeInterval?
     /// The message currently being shown on the dashboard, or nil.
     @Published private(set) var showing: DashboardMessage?
@@ -77,6 +91,12 @@ final class ScooterLink: NSObject, ObservableObject {
     private var dashboardTimer: Timer?
     private var keepaliveTicks = 0
     private var dashboardTicks = 0
+    /// One send at a time; newer messages replace older ones of the same slot.
+    private var pending: [Outbound] = []
+    private var inFlight: (message: Outbound, logIt: Bool, at: Date)?
+    private var pendingLog: Set<String> = []
+    /// Last bytes seen per inbound data id, to log only changes.
+    private var lastById: [UInt8: [UInt8]] = [:]
 
     private let serviceUUID = CBUUID(string: NtorqGatt.service)
     private let notifyUUID = CBUUID(string: NtorqGatt.notify)
@@ -159,9 +179,15 @@ final class ScooterLink: NSObject, ObservableObject {
     func stopShowing() {
         dashboardTimer?.invalidate()
         dashboardTimer = nil
-        guard showing != nil else { return }
+        guard let was = showing else { return }
         showing = nil
-        send(.navControl(.stop), log: true)
+        switch was.mode {
+        case .navigation:
+            send(.navControl(.stop), log: true)
+        case .message:
+            send(.messageRow("", .row1), log: true)
+            send(.messageRow("", .row2), log: true)
+        }
         note(.info, "Stopped showing text")
     }
 
@@ -170,10 +196,16 @@ final class ScooterLink: NSObject, ObservableObject {
         let line2 = DashboardText.sanitize(msg.line2)
         let rows = line2.isEmpty ? 1 : 2
         let logThis = dashboardTicks == 0          // log the first send of each message only
-        send(.navControl(NavControl(distanceMeters: msg.distanceMeters, arrow: msg.arrow,
-                                    rows: rows, active: true)), log: logThis)
-        send(.navText(msg.line1, .primary), log: logThis)
-        if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
+        switch msg.mode {
+        case .navigation:
+            send(.navControl(NavControl(distanceMeters: msg.distanceMeters, arrow: msg.arrow,
+                                        rows: rows, active: true)), log: logThis)
+            send(.navText(msg.line1, .primary), log: logThis)
+            if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
+        case .message:
+            send(.messageRow(msg.line1, .row1), log: logThis)
+            if rows == 2 { send(.messageRow(msg.line2, .row2), log: logThis) }
+        }
         dashboardTicks += 1
     }
 
@@ -197,14 +229,41 @@ final class ScooterLink: NSObject, ObservableObject {
 
     // MARK: - Sending
 
+    /// Queues a message. Only one is on the air at a time; the dashboard confirms each.
     private func send(_ message: Outbound, log logIt: Bool) {
-        guard let writer else { return }
-        if let bytes = writer.send(message) {
-            sentCount += 1
-            if logIt { note(.sent, "Sent \(message.name): \(InboundFrame(bytes).hex)") }
-        } else {
-            note(.error, "Skipped \(message.name): iOS send buffer full")
+        guard writer != nil else { return }
+        pending.removeAll { $0.slot == message.slot }
+        pending.append(message)
+        if logIt { pendingLog.insert(message.slot) }
+        pump()
+    }
+
+    private func pump() {
+        if let f = inFlight, Date().timeIntervalSince(f.at) > 2 {
+            note(.error, "No reply from dashboard for \(f.message.name) after 2 s")
+            inFlight = nil
         }
+        guard inFlight == nil, let writer, !pending.isEmpty else { return }
+        let message = pending.removeFirst()
+        let logIt = pendingLog.remove(message.slot) != nil
+        let bytes = writer.send(message)
+        inFlight = (message, logIt, Date())
+        sentCount += 1
+        if logIt { note(.sent, "Sent \(message.name): \(InboundFrame(bytes).hex)") }
+    }
+
+    private func finishSend(error: Error?) {
+        guard let f = inFlight else { return }
+        inFlight = nil
+        if let error {
+            rejectedCount += 1
+            lastRejection = "\(f.message.name): \(error.localizedDescription)"
+            note(.error, "Dashboard refused \(f.message.name): \(error.localizedDescription)")
+        } else {
+            acceptedCount += 1
+            if f.logIt { note(.info, "Dashboard accepted \(f.message.name)") }
+        }
+        pump()
     }
 
     // MARK: - Log
@@ -212,14 +271,18 @@ final class ScooterLink: NSObject, ObservableObject {
     func clearLog() {
         log.removeAll()
         recentReceived.removeAll()
+        lastById.removeAll()
         receivedCount = 0
         sentCount = 0
+        acceptedCount = 0
+        rejectedCount = 0
+        lastRejection = nil
     }
 
     func exportText() -> String {
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let header = "# Ntorq Companion log\n# received=\(receivedCount) sent=\(sentCount)\n"
+        let header = "# Ntorq Companion log\n# received=\(receivedCount) sent=\(sentCount) accepted=\(acceptedCount) refused=\(rejectedCount)\n# received messages are logged only when their content changes\n"
         return header + log.map { e in
             let el = e.elapsed.map { String(format: "%.2f", $0) } ?? "-"
             return "\(fmt.string(from: e.time))\t+\(el)s\t\(e.kind.rawValue)\t\(e.text)"
@@ -249,6 +312,9 @@ final class ScooterLink: NSObject, ObservableObject {
         keepaliveTimer?.invalidate(); keepaliveTimer = nil
         dashboardTimer?.invalidate(); dashboardTimer = nil
         showing = nil
+        pending.removeAll()
+        pendingLog.removeAll()
+        inFlight = nil
         lastDropAfter = connectedAt.map { Date().timeIntervalSince($0) }
         note(reason == nil ? .info : .error, "Disconnected" + (reason.map { ": \($0)" } ?? ""))
         writer = nil
@@ -355,15 +421,21 @@ extension ScooterLink: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         if let error { return note(.error, "Receive \(c.uuid.uuidString): \(error.localizedDescription)") }
         guard let data = c.value else { return }
-        let frame = InboundFrame([UInt8](data))
+        let bytes = [UInt8](data)
         receivedCount += 1
+        // A full speedometer update arrives ~7 times a second; only act on changes.
+        let id = bytes.count > 1 ? bytes[1] : 0
+        guard lastById[id] != bytes else { return }
+        lastById[id] = bytes
+        let frame = InboundFrame(bytes)
+        if let s = Speedometer(bytes) { speedometer = s }
         recentReceived.insert((Date(), frame), at: 0)
         if recentReceived.count > 5 { recentReceived.removeLast() }
         let shape = frame.isWellFormed ? "" : "  [len \(frame.bytes.count), not 20/0xFF]"
-        note(.received, "Received \(frame.label): \(frame.hex)\(shape)")
+        note(.received, "Changed \(frame.label): \(frame.hex)\(shape)")
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
-        if let error { note(.error, "Send failed: \(error.localizedDescription)") }
+        finishSend(error: error)
     }
 }

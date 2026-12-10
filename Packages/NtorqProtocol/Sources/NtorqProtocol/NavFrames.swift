@@ -76,9 +76,22 @@ public struct NavControl: Equatable, Sendable {
 /// Navigation text frame `0x5B 0x4F` / `0x5B 0x50`: up to 17 cleaned ASCII bytes, zero-padded.
 public enum NavText {
     public static func bytes(_ text: String, line: NavTextLine) -> [UInt8] {
+        TextFrame.bytes(text, dataId: line.rawValue)
+    }
+}
+
+/// Plain message rows used for caller ID / notifications: `0x5B 0x4C` (row 1), `0x5B 0x63` (row 2).
+public enum MessageRow: UInt8, Sendable {
+    case row1 = 0x4C
+    case row2 = 0x63
+}
+
+/// `0x5B <id>` + up to 17 cleaned ASCII bytes, zero-padded, `0xFF` at [19].
+public enum TextFrame {
+    public static func bytes(_ text: String, dataId: UInt8) -> [UInt8] {
         var b = [UInt8](repeating: 0, count: 20)
         b[0] = 0x5B
-        b[1] = line.rawValue
+        b[1] = dataId
         let payload = Array(DashboardText.sanitize(text).utf8.prefix(17))
         for (i, byte) in payload.enumerated() { b[2 + i] = byte }
         b[19] = 0xFF
