@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="128" alt="Ntorq Companion logo"></p>
+
 # Ntorq Companion (iOS)
 
 Independent, open-source iPhone companion for the TVS Ntorq Race XP SmartXonnect dashboard.
@@ -7,7 +9,57 @@ Protocol background was studied from the Android project
 [TVSRideCompanion](https://github.com/athulkrishna2015/TVSRideCompanion), with thanks to its author.
 No code from it is included; this is an independent Swift implementation. See `Documentation/PROTOCOL.md`.
 
-## Task 006: navigation and call alerts
+## Features (v1.0)
+
+| Tab | What it does |
+|---|---|
+| **Home** | Auto-connects to the scooter (also in the background), live speed, current ride, today's totals, scooter health (battery V, engine/intake temperature, fuel bars, service reminder, check-engine code), find my scooter (where the phone was when the scooter disconnected), send your own text to the dashboard |
+| **Navigate** | Destination search and turn-by-turn on the dashboard (arrow, distance, instruction, street), rerouting, Google Maps hand-off for voice |
+| **Analytics** | Day / week / month / year: distance, rides, riding time, fuel estimate, growth vs the previous period, longest and average ride, speeds, riding days, most active day; full ride history with route map, manual correction and delete |
+| **Fuel** | Refill log, actual mileage (full tank to full tank, partial refills included), petrol spending per month/year |
+| **More** | In-app notifications, maintenance reminders (oil, service, filters, battery, tyres, brakes, insurance, tax), other expenses, settings, data & privacy (CSV export, route retention, delete location history / all data), technical log, about |
+
+Also: incoming-call alert on the dashboard, warnings for low battery, overheating and check-engine codes.
+
+**Rides** are detected automatically: they start after 20 s above 8 km/h (5 s with the scooter connected) and end
+after 10 minutes stopped, or 3 minutes after the scooter switches off. GPS fixes worse than 50 m and impossible
+jumps are dropped, and wandering while stopped doesn't count. These values are starting points for real-road tuning.
+
+**Privacy**: local-first. Everything is stored on the phone (SwiftData). No account, no server, no analytics.
+
+### What iOS does not allow
+
+- Reading Google Maps' (or any other app's) directions: routes come from Apple Maps. Coverage in Nepal may be limited.
+- Reading WhatsApp / Instagram / SMS or any other app's notifications: only accessories with Apple's ANCS
+  (smartwatches) get them, and the TVS dashboard doesn't support it.
+- The caller's name: iOS only says a call is ringing.
+- A live location for the scooter itself: it has no GPS. The app remembers where you parked instead.
+
+## Code layout
+
+```
+Packages/NtorqProtocol/            pure Swift, tested on Linux (swift test)
+  Sources/NtorqProtocol/           dashboard frames: keepalive, navigation, messages, telemetry, health
+  Sources/RideCore/                ride detection, GPS stats, mileage, reports, maintenance schedule, formatting
+NtorqCompanion/
+  App/                             entry point, five tabs, wiring
+  Bluetooth/                       ScooterLink (connection), ClusterWriter (the only code that sends)
+  Location/                        LocationHub (the single GPS source), ParkingTracker
+  Navigation/                      NavigationEngine (Apple Maps routes to dashboard steps)
+  Rides/                           RideTracker (automatic recording)
+  Data/                            SwiftData models, CSV export, retention, delete
+  Alerts/                          in-app inbox, iPhone notifications, health warnings
+  Design/                          dark theme tokens, shared components, arrow icons
+  Features/                        screens
+tools/make_logo.py                 draws the app icon
+```
+
+CI (`.github/workflows/ios.yml`) runs the protocol/ride tests on Linux, a send-guard that keeps all Bluetooth
+writes in `ClusterWriter` and limited to known messages, and an unsigned iOS build.
+
+## Development history
+
+### Task 006: navigation and call alerts
 
 The app now has three tabs:
 
@@ -26,7 +78,7 @@ What iOS does not allow, and so is not in the app:
 
 Apple Maps road coverage in Nepal may be limited; if no route is found, that is the reason.
 
-## Task 005: reliable sending + live data
+### Task 005: reliable sending + live data
 
 **Task 004 result:** link stays up with the keepalive (75 s+), the dashboard shows the Bluetooth icon, and the
 scooter streams data (~30 messages/s). `0x10` decodes: bytes 3..5 = 7415 = the 741.5 km the dashboard showed;
@@ -44,7 +96,7 @@ distance, fuel and ignition are shown. A **Send as** switch adds a second text c
 3. Stop. Switch to **Message** → Show. Wait 10 s, photo. Stop.
 4. Share the technical log.
 
-## Task 004: show your own text on the dashboard
+### Task 004: show your own text on the dashboard
 
 The app is now three simple steps on one screen:
 
@@ -68,7 +120,7 @@ that list changes or anything sends outside `ClusterWriter`.
 5. Tap **Stop**: does the dashboard return to normal?
 6. Share the technical log.
 
-## Task 003: keepalive test (superseded by Task 004)
+### Task 003: keepalive test (superseded by Task 004)
 
 **Task 002 result (2026 Race XP):** the dashboard advertises as `TVS…`, exposes the same TVS service
 (`5456534D-…`, write `5352`, notify `5354`) as the Ntorq 125, and needs no iOS pairing. It sent one all-zero
@@ -88,7 +140,7 @@ Every log line now shows seconds since connecting.
    (telemetry) start? does the dashboard clock change or a phone/BT icon appear?
 4. Share the exported log (it has exact timings) and a photo of the dashboard.
 
-## Task 002: listen-only connection test (done)
+### Task 002: listen-only connection test (done)
 
 **Goal:** prove an iPhone can connect directly to the Race XP dashboard and receive its data,
 and capture the handshake challenge. **Nothing is sent to the scooter.** The only Bluetooth request

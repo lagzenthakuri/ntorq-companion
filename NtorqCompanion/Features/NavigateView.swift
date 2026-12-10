@@ -1,5 +1,6 @@
 import MapKit
 import NtorqProtocol
+import RideCore
 import SwiftUI
 
 struct NavigateView: View {
@@ -36,7 +37,7 @@ struct NavigateView: View {
                             SearchCard()
                         }
                         if let s = nav.status {
-                            Text(s).font(.footnote).foregroundStyle(.secondary)
+                            Text(s).font(.footnote).foregroundStyle(Theme.secondary)
                         }
                     }
                     .padding()
@@ -68,7 +69,7 @@ private struct SearchCard: View {
                 Button { nav.choose(item) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name ?? "Place").fontWeight(.semibold)
-                        Text(item.placemark.title ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(item.placemark.title ?? "").font(.caption).foregroundStyle(Theme.secondary).lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -77,7 +78,7 @@ private struct SearchCard: View {
                 Divider()
             }
             Text("Routes come from Apple Maps. iOS does not let other apps read Google Maps' directions; you can still open Google Maps for voice once navigation starts.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Theme.secondary)
         }
     }
 }
@@ -89,8 +90,8 @@ private struct RouteCard: View {
         Card(title: nav.destination?.name ?? "Route") {
             if let r = nav.route {
                 HStack {
-                    Stat(value: String(format: "%.1f km", r.distance / 1000), label: "distance")
-                    Stat(value: "\(Int(r.expectedTravelTime / 60)) min", label: "by car (scooter similar)")
+                    Stat(value: Format.distance(meters: r.distance), label: "distance")
+                    Stat(value: Format.duration(seconds: r.expectedTravelTime), label: "by car (scooter similar)")
                 }
                 ForEach(Array(r.steps.filter { !$0.instructions.isEmpty }.prefix(4).enumerated()), id: \.offset) { _, step in
                     HStack {
@@ -122,15 +123,15 @@ private struct CurrentStepCard: View {
                         .foregroundStyle(.blue)
                         .frame(width: 70)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(formatDistance(c.distanceMeters)).font(.largeTitle.weight(.bold).monospacedDigit())
+                        Text(Format.distance(meters: Double(c.distanceMeters))).font(.largeTitle.weight(.bold).monospacedDigit())
                         Text(c.instruction).font(.headline)
                     }
                 }
                 if let next = c.next {
-                    Text("Then: \(next)").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Then: \(next)").font(.subheadline).foregroundStyle(Theme.secondary)
                 }
                 HStack {
-                    Stat(value: formatDistance(c.remainingMeters), label: "remaining")
+                    Stat(value: Format.distance(meters: Double(c.remainingMeters)), label: "remaining")
                     Stat(value: "\(c.etaMinutes) min", label: "time left")
                 }
             } else {
@@ -149,25 +150,8 @@ private struct CurrentStepCard: View {
             }
             .controlSize(.large)
             Text("Keep this app running in the background (blue location pill) so the dashboard keeps updating while Google Maps speaks.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Theme.secondary)
         }
     }
 
-    private func formatDistance(_ m: Int) -> String {
-        m >= 1000 ? String(format: "%.1f km", Double(m) / 1000) : "\(m / 10 * 10) m"
-    }
-}
-
-enum ArrowSymbol {
-    static func name(_ arrow: Arrow) -> String {
-        switch arrow {
-        case .left, .sharpLeft: return "arrow.turn.up.left"
-        case .slightLeft: return "arrow.up.left"
-        case .right, .sharpRight: return "arrow.turn.up.right"
-        case .slightRight: return "arrow.up.right"
-        case .uTurn: return "arrow.uturn.down"
-        case .straight: return "arrow.up"
-        case .destination: return "flag.checkered"
-        }
-    }
 }

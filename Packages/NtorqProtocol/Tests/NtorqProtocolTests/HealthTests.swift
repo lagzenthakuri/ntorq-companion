@@ -33,5 +33,7 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(HealthRules.engineTemp(120), .warning)
         XCTAssertEqual(HealthRules.fuel(4), .good)
         XCTAssertEqual(HealthRules.fuel(1), .warning)
+        XCTAssertEqual(HealthRules.batteryNote(14.0), "Charging (engine on)")
+        XCTAssertEqual(HealthRules.batteryNote(11.0), "Low, check battery")
     }
 }

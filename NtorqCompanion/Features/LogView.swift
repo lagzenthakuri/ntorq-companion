@@ -8,7 +8,7 @@ struct LogView: View {
         List {
             Section("Colours: received = green · sent = orange · error = red") {
                 if link.log.isEmpty {
-                    Text("Empty").foregroundStyle(.secondary)
+                    Text("Empty").foregroundStyle(Theme.secondary)
                 }
                 ForEach(link.log.suffix(400).reversed()) { e in
                     Text(e.display)

@@ -14,17 +14,20 @@ targets:
     sources: [NtorqCompanion]
     dependencies:
       - package: NtorqProtocol
+        product: NtorqProtocol
+      - package: NtorqProtocol
+        product: RideCore
     info:
       path: NtorqCompanion/Info.plist
       properties:
         CFBundleDisplayName: Ntorq Companion
-        CFBundleShortVersionString: "0.7.0"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "8"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: Ntorq Companion connects to your scooter's dashboard over Bluetooth.
-        NSLocationWhenInUseUsageDescription: Your location is used to give turn-by-turn directions on the scooter's dashboard.
-        NSLocationAlwaysAndWhenInUseUsageDescription: Your location is used to keep directions updating on the dashboard while the app is in the background.
+        NSLocationWhenInUseUsageDescription: Your location is used for turn-by-turn directions on the dashboard, recording your rides and remembering where you parked.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Your location is used to record rides automatically and keep directions updating while the app is in the background. It never leaves your phone.
         UIBackgroundModes: [bluetooth-central, location]
     settings:
       base:
@@ -32,4 +35,6 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     scheme: {}

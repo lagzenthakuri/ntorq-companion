@@ -2,13 +2,14 @@ import CoreLocation
 import Foundation
 import MapKit
 import NtorqProtocol
+import RideCore
 import UIKit
 
 /// Turn-by-turn navigation with Apple Maps routing, feeding each step to the dashboard.
 ///
 /// iOS does not let apps read Google Maps' directions, so the route is computed here.
 /// Google Maps can still run alongside for voice (see `openInGoogleMaps`).
-final class NavigationEngine: NSObject, ObservableObject {
+final class NavigationEngine: ObservableObject {
 
     struct StepInfo: Equatable {
         var instruction: String
@@ -27,34 +28,32 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published private(set) var isNavigating = false
     @Published private(set) var current: StepInfo?
     @Published private(set) var status: String?
-    @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
 
     /// Called with each dashboard update; nil means stop showing.
     var onDashboard: ((ScooterLink.DashboardMessage?) -> Void)?
 
-    private let manager = CLLocationManager()
+    /// Off the route by more than this (metres) triggers a reroute.
+    static let offRouteMeters = 60.0
+    /// A manoeuvre counts as done within this distance (metres).
+    static let reachedMeters = 20.0
+
+    private let location: LocationHub
     private var stepIndex = 0
     private var lastLocation: CLLocation?
     private var lastReroute = Date.distantPast
     private var routing = false
     private var arrived = false
+    /// Bumped on every start so a stale "stop after arriving" timer can't end a new trip.
+    private var trip = 0
 
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        manager.activityType = .automotiveNavigation
-        manager.pausesLocationUpdatesAutomatically = false
-        authorization = manager.authorizationStatus
+    init(location: LocationHub) {
+        self.location = location
     }
 
     // MARK: - Search
 
     func requestLocation() {
-        if manager.authorizationStatus == .notDetermined {
-            manager.requestWhenInUseAuthorization()
-        }
-        manager.requestLocation()
+        location.requestOnce { [weak self] in self?.lastLocation = $0 }
     }
 
     func search() {
@@ -62,7 +61,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         guard !text.isEmpty else { return }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = text
-        if let loc = lastLocation ?? manager.location {
+        if let loc = lastLocation ?? location.last {
             request.region = MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
         }
         searching = true
@@ -120,21 +119,20 @@ final class NavigationEngine: NSObject, ObservableObject {
         guard route != nil else { return }
         isNavigating = true
         arrived = false
-        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
-        if Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") != nil {
-            manager.allowsBackgroundLocationUpdates = true
-            manager.showsBackgroundLocationIndicator = true
+        trip += 1
+        location.start(.navigation, accuracy: kCLLocationAccuracyBestForNavigation, background: true) { [weak self] loc in
+            guard loc.horizontalAccuracy < 100 else { return }
+            self?.lastLocation = loc
+            self?.update(with: loc)
         }
-        manager.startUpdatingLocation()
-        if let loc = lastLocation ?? manager.location { update(with: loc) }
+        if let loc = lastLocation ?? location.last { update(with: loc) }
     }
 
     func stop() {
         guard isNavigating else { return }
         isNavigating = false
         current = nil
-        manager.stopUpdatingLocation()
-        manager.allowsBackgroundLocationUpdates = false
+        location.stop(.navigation)
         onDashboard?(nil)
     }
 
@@ -153,17 +151,19 @@ final class NavigationEngine: NSObject, ObservableObject {
         let steps = route.steps
         let here = MKMapPoint(location.coordinate)
 
-        // Off the route by more than 60 m: reroute (at most every 20 s).
-        if distance(from: here, to: route.polyline) > 60, Date().timeIntervalSince(lastReroute) > 20 {
+        // Off the route: reroute (at most every 20 s, and only on a decent fix).
+        if location.horizontalAccuracy < 30,
+           Self.distance(from: here, to: route.polyline) > Self.offRouteMeters,
+           Date().timeIntervalSince(lastReroute) > 20 {
             lastReroute = Date()
             status = "Rerouting…"
-            onDashboard?(message(action: "REROUTING", street: "", arrow: .straight, distance: 0, route: route))
+            onDashboard?(message(action: "REROUTING", street: "", arrow: .straight, distance: 0))
             calculateRoute()
             return
         }
 
         // Advance past manoeuvre points we have reached.
-        while stepIndex < steps.count, distanceToStart(of: steps[stepIndex], from: here) < 20 {
+        while stepIndex < steps.count, distanceToStart(of: steps[stepIndex], from: here) < Self.reachedMeters {
             stepIndex += 1
         }
         guard stepIndex < steps.count else {
@@ -171,30 +171,35 @@ final class NavigationEngine: NSObject, ObservableObject {
             arrived = true
             current = StepInfo(instruction: "You have arrived", arrow: .destination, distanceMeters: 0,
                                next: nil, remainingMeters: 0, etaMinutes: 0)
-            onDashboard?(message(action: "ARRIVED", street: "", arrow: .destination, distance: 0, route: route))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stop() }
+            onDashboard?(message(action: "ARRIVED", street: "", arrow: .destination, distance: 0))
+            let thisTrip = trip
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                guard let self, self.trip == thisTrip, self.arrived else { return }
+                self.stop()
+            }
             return
         }
 
         let step = steps[stepIndex]
         let toStep = Int(distanceToStart(of: step, from: here))
-        let after = steps[(stepIndex)...].reduce(0) { $0 + $1.distance } - step.distance
-        let remaining = toStep + Int(after + step.distance)
+        // Step i's distance runs from its manoeuvre to the next one.
+        let remaining = toStep + Int(steps[stepIndex...].reduce(0) { $0 + $1.distance })
         let eta = route.distance > 0 ? Int(route.expectedTravelTime * Double(remaining) / route.distance / 60) : 0
         let next = stepIndex + 1 < steps.count ? steps[stepIndex + 1].instructions : nil
 
-        current = StepInfo(instruction: step.instructions, arrow: Maneuver.arrow(for: step.instructions),
+        let arrow = Maneuver.arrow(for: step.instructions)
+        current = StepInfo(instruction: step.instructions, arrow: arrow,
                            distanceMeters: toStep, next: next, remainingMeters: remaining, etaMinutes: eta)
         status = nil
         var msg = message(action: Maneuver.action(for: step.instructions),
                           street: Maneuver.street(for: step.instructions),
-                          arrow: Maneuver.arrow(for: step.instructions), distance: toStep, route: route)
+                          arrow: arrow, distance: toStep)
         msg.remainingMeters = remaining
         msg.etaMinutes = eta
         onDashboard?(msg)
     }
 
-    private func message(action: String, street: String, arrow: Arrow, distance: Int, route: MKRoute) -> ScooterLink.DashboardMessage {
+    private func message(action: String, street: String, arrow: Arrow, distance: Int) -> ScooterLink.DashboardMessage {
         ScooterLink.DashboardMessage(line1: action, line2: street, arrow: arrow,
                                      distanceMeters: max(0, distance), mode: .navigation)
     }
@@ -205,27 +210,19 @@ final class NavigationEngine: NSObject, ObservableObject {
         return here.distance(to: step.polyline.points()[0])
     }
 
-    /// Distance from a point to the nearest vertex of the route (good enough at road scale).
-    private func distance(from here: MKMapPoint, to line: MKPolyline) -> CLLocationDistance {
+    /// Shortest distance from a point to the route line (to each segment, not just its corners:
+    /// a straight road can have corners hundreds of metres apart).
+    static func distance(from p: MKMapPoint, to line: MKPolyline) -> CLLocationDistance {
         let pts = line.points()
+        guard line.pointCount > 1 else { return line.pointCount == 1 ? p.distance(to: pts[0]) : .greatestFiniteMagnitude }
         var best = CLLocationDistance.greatestFiniteMagnitude
-        for i in 0..<line.pointCount { best = min(best, here.distance(to: pts[i])) }
+        for i in 0..<(line.pointCount - 1) {
+            let a = pts[i], b = pts[i + 1]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+            best = min(best, p.distance(to: MKMapPoint(x: a.x + t * dx, y: a.y + t * dy)))
+        }
         return best
-    }
-}
-
-extension NavigationEngine: CLLocationManagerDelegate {
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        authorization = manager.authorizationStatus
-    }
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let loc = locations.last, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy < 100 else { return }
-        lastLocation = loc
-        update(with: loc)
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        status = "Location: \(error.localizedDescription)"
     }
 }

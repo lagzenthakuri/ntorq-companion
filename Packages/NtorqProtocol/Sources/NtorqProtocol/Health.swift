@@ -52,6 +52,13 @@ public enum HealthRules {
         return .warning
     }
 
+    public static func batteryNote(_ volts: Double) -> String {
+        if volts >= 13.3 { return "Charging (engine on)" }
+        if volts >= 12.4 { return "Good" }
+        if volts >= 11.9 { return "Weak, ride or charge" }
+        return "Low, check battery"
+    }
+
     public static func engineTemp(_ c: Int) -> HealthLevel {
         if c >= 115 { return .warning }
         if c >= 105 { return .attention }

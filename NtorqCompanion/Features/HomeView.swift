@@ -1,33 +1,105 @@
 import MapKit
 import NtorqProtocol
+import RideCore
+import SwiftData
 import SwiftUI
 
 struct HomeView: View {
-    @EnvironmentObject private var link: ScooterLink
+    @EnvironmentObject private var inbox: Inbox
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    StatusCard()
-                    HealthCard()
-                    FindScooterCard()
-                    NavigationLink { SendTextView() } label: {
-                        HStack {
-                            Image(systemName: "text.bubble.fill").foregroundStyle(Theme.accent)
-                            Text("Send text to the dashboard").fontWeight(.semibold)
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
-                        }
-                        .padding()
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
-                    }
-                    .buttonStyle(.plain)
+            Screen(title: "Ntorq") {
+                StatusCard()
+                RideCard()
+                TodayCard()
+                HealthCard()
+                FindScooterCard()
+                NavigationLink { SendTextView() } label: {
+                    RowLink(icon: "text.bubble.fill", title: "Send text to the dashboard")
                 }
-                .padding()
+                .buttonStyle(.plain)
             }
-            .background(Theme.background)
-            .navigationTitle("Ntorq")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink { InboxView() } label: {
+                        Image(systemName: inbox.unread > 0 ? "bell.badge.fill" : "bell")
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct RowLink: View {
+    let icon: String
+    let title: String
+
+    var body: some View {
+        HStack {
+            Image(systemName: icon).foregroundStyle(Theme.accent)
+            Text(title).fontWeight(.semibold)
+            Spacer()
+            Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+        }
+        .padding()
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+// MARK: - Ride
+
+private struct RideCard: View {
+    @EnvironmentObject private var rides: RideTracker
+
+    var body: some View {
+        Card(title: "Ride", trailing: rides.autoDetect ? "Automatic" : "Manual") {
+            if rides.isRecording {
+                HStack {
+                    Image(systemName: "record.circle").foregroundStyle(Theme.error)
+                        .symbolEffect(.pulse)
+                    Text("Recording").fontWeight(.semibold)
+                }
+                HStack {
+                    Stat(value: Format.km(rides.live.distanceKm), label: "distance")
+                    Stat(value: Format.duration(seconds: rides.live.durationSeconds), label: "time")
+                    Stat(value: String(format: "%.0f", rides.live.maxSpeedKph), label: "top km/h")
+                }
+                Button(role: .destructive) { rides.stopManually() } label: {
+                    Text("End ride").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).controlSize(.large)
+            } else {
+                Text(rides.autoDetect
+                     ? "Rides start by themselves when you ride off with the scooter connected."
+                     : "Automatic rides are off (More → Settings).")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+                if let last = rides.lastSaved {
+                    Text("Last ride: \(Format.km(last.distanceKm)) · \(Format.duration(seconds: last.durationSeconds))")
+                        .font(.subheadline)
+                }
+                Button { rides.startManually() } label: {
+                    Label("Start ride now", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+}
+
+// MARK: - Today
+
+private struct TodayCard: View {
+    @Query(sort: \Ride.startedAt, order: .reverse) private var allRides: [Ride]
+
+    var body: some View {
+        let report = Reports.make(.day, containing: Date(), rides: allRides.filter { $0.endedAt != nil }.map(\.summary))
+        Card(title: "Today") {
+            HStack {
+                Stat(value: Format.km(report.distanceKm), label: "ridden")
+                Stat(value: "\(report.trips)", label: report.trips == 1 ? "ride" : "rides")
+                Stat(value: Format.duration(seconds: report.durationSeconds), label: "on the road")
+            }
         }
     }
 }
@@ -130,30 +202,25 @@ private struct HealthCard: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     if let e = link.engine {
-                        HealthTile(icon: "minus.plus.batteryblock.fill", title: "Battery",
-                                   value: String(format: "%.1f V", e.batteryVolts), level: HealthRules.battery(e.batteryVolts),
-                                   note: batteryNote(e.batteryVolts))
-                        HealthTile(icon: "thermometer.medium", title: "Engine",
-                                   value: "\(e.engineTempC) °C", level: HealthRules.engineTemp(e.engineTempC),
-                                   note: e.engineTempC < 50 ? "Cold" : "Normal range")
+                        tile("minus.plus.batteryblock.fill", "Battery", String(format: "%.1f V", e.batteryVolts),
+                             HealthRules.battery(e.batteryVolts), HealthRules.batteryNote(e.batteryVolts))
+                        tile("thermometer.medium", "Engine", "\(e.engineTempC) °C",
+                             HealthRules.engineTemp(e.engineTempC), e.engineTempC < 50 ? "Cold" : "Normal range")
                     }
                     if let s = link.speedometer {
-                        HealthTile(icon: "fuelpump.fill", title: "Fuel",
-                                   value: "\(s.fuelBars)/6 bars", level: HealthRules.fuel(s.fuelBars),
-                                   note: s.fuelBars <= 1 ? "Refuel soon" : "OK")
+                        tile("fuelpump.fill", "Fuel", "\(s.fuelBars)/6 bars",
+                             HealthRules.fuel(s.fuelBars), s.fuelBars <= 1 ? "Refuel soon" : "OK")
                     }
                     if let st = link.status {
-                        HealthTile(icon: "wrench.and.screwdriver.fill", title: "Service",
-                                   value: st.serviceDue ? "Due" : "OK", level: st.serviceDue ? .attention : .good,
-                                   note: st.serviceDue ? "Dashboard reminder is on" : "No reminder")
-                        HealthTile(icon: "engine.combustion.fill", title: "Check engine",
-                                   value: st.milBlinkCode == 0 ? "No fault" : "Code \(st.milBlinkCode)",
-                                   level: st.milBlinkCode == 0 ? .good : .warning,
-                                   note: st.milBlinkCode == 0 ? "ECU reports no fault" : "Show this code at service")
+                        tile("wrench.and.screwdriver.fill", "Service", st.serviceDue ? "Due" : "OK",
+                             st.serviceDue ? .attention : .good, st.serviceDue ? "Dashboard reminder is on" : "No reminder")
+                        tile("engine.combustion.fill", "Check engine",
+                             st.milBlinkCode == 0 ? "No fault" : "Code \(st.milBlinkCode)",
+                             st.milBlinkCode == 0 ? .good : .warning,
+                             st.milBlinkCode == 0 ? "ECU reports no fault" : "Show this code at service")
                     }
                     if let e = link.engine {
-                        HealthTile(icon: "wind", title: "Intake air", value: "\(e.intakeAirC) °C", level: .good,
-                                   note: "\(e.barometricKPa) kPa air pressure")
+                        tile("wind", "Intake air", "\(e.intakeAirC) °C", .good, "\(e.barometricKPa) kPa air pressure")
                     }
                 }
                 if let t = link.dataUpdatedAt {
@@ -164,38 +231,14 @@ private struct HealthCard: View {
         }
     }
 
-    private func batteryNote(_ v: Double) -> String {
-        if v >= 13.3 { return "Charging (engine on)" }
-        if v >= 12.4 { return "Good" }
-        if v >= 11.9 { return "Weak, ride or charge" }
-        return "Low, check battery"
+    private func tile(_ icon: String, _ title: String, _ value: String, _ level: HealthLevel, _ note: String) -> Tile {
+        Tile(icon: icon, title: title, value: value, note: note, tint: level.color, highlighted: level != .good)
     }
 }
 
-private struct HealthTile: View {
-    let icon: String
-    let title: String
-    let value: String
-    let level: HealthLevel
-    let note: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: icon).foregroundStyle(color)
-                Text(title).font(.caption.weight(.medium)).foregroundStyle(Theme.secondary)
-            }
-            Text(value).font(.title3.weight(.bold).monospacedDigit())
-            Text(note).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(level == .good ? 0 : 0.6), lineWidth: 1))
-    }
-
-    private var color: Color {
-        switch level {
+extension HealthLevel {
+    var color: Color {
+        switch self {
         case .good: return Theme.success
         case .attention: return Theme.warning
         case .warning: return Theme.error
@@ -208,6 +251,7 @@ private struct HealthTile: View {
 private struct FindScooterCard: View {
     @EnvironmentObject private var link: ScooterLink
     @EnvironmentObject private var parking: ParkingTracker
+    @EnvironmentObject private var location: LocationHub   // redraws the distance as you walk
 
     var body: some View {
         Card(title: "Find my scooter") {
@@ -233,7 +277,7 @@ private struct FindScooterCard: View {
                 HStack {
                     Stat(value: spot.time.formatted(date: .omitted, time: .shortened), label: "parked " + dayText(spot.time))
                     if let d = parking.distanceMeters {
-                        Stat(value: d >= 1000 ? String(format: "%.1f km", d / 1000) : "\(Int(d)) m", label: "from you")
+                        Stat(value: Format.distance(meters: d), label: "from you")
                     }
                 }
                 HStack {
@@ -283,7 +327,7 @@ private struct DeviceList: View {
             Divider()
             if link.visibleDevices.isEmpty {
                 Text(link.phase == .scanning ? "Looking for TVS devices…" : "No TVS devices found.")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(Theme.secondary)
             }
             ForEach(link.visibleDevices) { d in
                 Button { link.connect(id: d.id) } label: {
@@ -293,10 +337,10 @@ private struct DeviceList: View {
                         VStack(alignment: .leading) {
                             Text(d.name).fontWeight(d.likely ? .semibold : .regular)
                             Text(d.advertisesTvsService ? "TVS dashboard" : "Other device")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(Theme.secondary)
                         }
                         Spacer()
-                        Text(signal(d.rssi)).font(.caption).foregroundStyle(.secondary)
+                        Text(signal(d.rssi)).font(.caption).foregroundStyle(Theme.secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 6)
@@ -325,16 +369,6 @@ private struct SendCard: View {
     @EnvironmentObject private var link: ScooterLink
     @State private var message = ScooterLink.DashboardMessage()
 
-    private static let arrows: [(Arrow, String, String)] = [
-        (.left, "arrow.turn.up.left", "Left"),
-        (.slightLeft, "arrow.up.left", "Slight L"),
-        (.straight, "arrow.up", "Straight"),
-        (.slightRight, "arrow.up.right", "Slight R"),
-        (.right, "arrow.turn.up.right", "Right"),
-        (.uTurn, "arrow.uturn.down", "U-turn"),
-        (.destination, "flag.checkered", "Arrive"),
-    ]
-
     var body: some View {
         Card(title: "Show text on the dashboard") {
             Picker("Send as", selection: $message.mode) {
@@ -344,7 +378,7 @@ private struct SendCard: View {
             Text(message.mode == .navigation
                  ? "Navigation: arrow + distance + text, like Google Maps directions."
                  : "Message: plain text rows, the channel used for caller name / notifications. Try this if Navigation shows nothing.")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(Theme.secondary)
 
             DashboardPreview(message: message, live: link.showing != nil)
 
@@ -356,11 +390,11 @@ private struct SendCard: View {
                 Text("Arrow").font(.subheadline.weight(.medium))
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(Self.arrows, id: \.0) { item in
-                            let (arrow, symbol, label) = item
+                        ForEach(ArrowSymbol.pickable, id: \.0) { item in
+                            let (arrow, label) = item
                             Button { message.arrow = arrow } label: {
                                 VStack(spacing: 4) {
-                                    Image(systemName: symbol).font(.title3)
+                                    Image(systemName: ArrowSymbol.name(arrow)).font(.title3)
                                     Text(label).font(.caption2)
                                 }
                                 .frame(width: 64, height: 54)
@@ -381,7 +415,7 @@ private struct SendCard: View {
             }
 
             HStack {
-                Text("Try:").font(.subheadline).foregroundStyle(.secondary)
+                Text("Try:").font(.subheadline).foregroundStyle(Theme.secondary)
                 Button("HELLO") { message = .init(line1: "HELLO", line2: "FROM IPHONE", arrow: .straight, distanceMeters: 200, mode: message.mode) }
                 Button("TAKE RIGHT") { message = .init(line1: "TAKE RIGHT", line2: "KANTIPATH", arrow: .right, distanceMeters: 300, mode: message.mode) }
             }
@@ -407,7 +441,7 @@ private struct SendCard: View {
             Text(link.isConnected
                  ? "Repeated every second until you tap Stop."
                  : "Connect first.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(Theme.secondary)
         }
         .opacity(link.isConnected ? 1 : 0.6)
     }
@@ -440,53 +474,8 @@ private struct LineField: View {
                     .font(.caption).foregroundStyle(.orange)
             } else if cleaned != text.trimmingCharacters(in: .whitespaces), !text.isEmpty {
                 Text("Will be sent as \"\(cleaned)\" (dashboard can only show A–Z, 0–9, + - < > ^).")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Theme.secondary)
             }
         }
-    }
-}
-
-struct Stat: View {
-    let value: String
-    let label: String
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text(value).font(.title2.weight(.bold).monospacedDigit())
-            Text(label).font(.caption).foregroundStyle(Theme.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// MARK: - Card
-
-struct Card<Content: View>: View {
-    let step: Int?
-    let title: String
-    @ViewBuilder var content: Content
-
-    init(step: Int? = nil, title: String, @ViewBuilder content: () -> Content) {
-        self.step = step
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                if let step {
-                    Text("\(step)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(Theme.accent, in: Circle())
-                }
-                Text(title).font(.headline)
-            }
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 }

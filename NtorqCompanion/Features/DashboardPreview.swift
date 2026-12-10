@@ -12,7 +12,7 @@ struct DashboardPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Preview").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Preview").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
                 Spacer()
                 if live {
                     Label("Showing on dashboard", systemImage: "dot.radiowaves.right")
@@ -53,15 +53,5 @@ struct DashboardPreview: View {
             : "\(message.distanceMeters) m"
     }
 
-    private var symbol: String {
-        switch message.arrow {
-        case .left, .sharpLeft: return "arrow.turn.up.left"
-        case .slightLeft: return "arrow.up.left"
-        case .right, .sharpRight: return "arrow.turn.up.right"
-        case .slightRight: return "arrow.up.right"
-        case .uTurn: return "arrow.uturn.down"
-        case .straight: return "arrow.up"
-        case .destination: return "flag.checkered"
-        }
-    }
+    private var symbol: String { ArrowSymbol.name(message.arrow) }
 }
