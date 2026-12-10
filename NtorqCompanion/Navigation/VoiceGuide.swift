@@ -2,7 +2,8 @@ import AVFoundation
 
 /// Speaks directions. Music or a call from another app is ducked (lowered), not stopped,
 /// and comes back to full volume after each prompt.
-final class VoiceGuide: NSObject, AVSpeechSynthesizerDelegate {
+/// Used only from the main thread (the navigation engine), hence `@unchecked Sendable`.
+final class VoiceGuide: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     private let synth = AVSpeechSynthesizer()
     private let session = AVAudioSession.sharedInstance()
 
