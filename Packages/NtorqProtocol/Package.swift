@@ -12,7 +12,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "NtorqProtocol"),
-        .target(name: "RideCore"),
+        .target(name: "RideCore", dependencies: ["NtorqProtocol"]),
         .testTarget(name: "NtorqProtocolTests", dependencies: ["NtorqProtocol"]),
         .testTarget(name: "RideCoreTests", dependencies: ["RideCore", "NtorqProtocol"]),
     ]

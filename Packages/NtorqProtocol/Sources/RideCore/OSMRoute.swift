@@ -1,4 +1,5 @@
 import Foundation
+import NtorqProtocol
 
 /// A route in a form both Apple Maps and OpenStreetMap routing can produce.
 public struct RoutePlan: Equatable, Sendable {
@@ -10,12 +11,16 @@ public struct RoutePlan: Equatable, Sendable {
         public var longitude: Double
         /// Metres from this manoeuvre to the next one.
         public var distance: Double
+        /// Side roads on the turn's side passed in the last stretch before this turn
+        /// (1 means "take the 2nd left"). 0 when unknown (Apple routes).
+        public var roadsBefore: Int
 
-        public init(instruction: String, latitude: Double, longitude: Double, distance: Double) {
+        public init(instruction: String, latitude: Double, longitude: Double, distance: Double, roadsBefore: Int = 0) {
             self.instruction = instruction
             self.latitude = latitude
             self.longitude = longitude
             self.distance = distance
+            self.roadsBefore = roadsBefore
         }
     }
 
@@ -64,6 +69,30 @@ public enum OSMRoute {
         let name: String?
         let ref: String?
         let maneuver: Maneuver
+        let intersections: [Intersection]?
+    }
+    struct Intersection: Decodable {
+        let location: [Double]
+        let bearings: [Int]
+        let entry: [Bool]?
+        let inIndex: Int?
+        let outIndex: Int?
+        enum CodingKeys: String, CodingKey {
+            case location, bearings, entry
+            case inIndex = "in", outIndex = "out"
+        }
+
+        /// Is there a road you could turn into on this side (not the one you came from or leave by)?
+        func hasRoad(onLeft left: Bool) -> Bool {
+            guard let inIndex, inIndex < bearings.count else { return false }
+            let heading = (bearings[inIndex] + 180) % 360
+            for (i, b) in bearings.enumerated() where i != inIndex && i != outIndex {
+                if let entry, i < entry.count, !entry[i] { continue }
+                let rel = (b - heading + 720) % 360
+                if left ? (210...330).contains(rel) : (30...150).contains(rel) { return true }
+            }
+            return false
+        }
     }
     struct Maneuver: Decodable {
         let type: String
@@ -83,7 +112,10 @@ public enum OSMRoute {
             throw Failure.noRoute(response.message ?? response.code)
         }
         var steps: [RoutePlan.Step] = []
+        var junctions: [Intersection] = []     // every junction along the route, in order
+        var startJunction: [Int] = []          // index in `junctions` where each kept step's manoeuvre is
         for s in route.legs.flatMap(\.steps) {
+            defer { junctions += s.intersections ?? [] }
             let road = roadName(s, latinize: latinize)
             guard let text = instruction(s.maneuver, road: road) else {
                 // Not a decision point: its distance belongs to the step before.
@@ -91,12 +123,38 @@ public enum OSMRoute {
                 continue
             }
             guard s.maneuver.location.count == 2 else { continue }
+            startJunction.append(junctions.count)
             steps.append(RoutePlan.Step(instruction: text, latitude: s.maneuver.location[1],
                                         longitude: s.maneuver.location[0], distance: s.distance))
+        }
+        for i in steps.indices.dropFirst() {
+            steps[i].roadsBefore = roadsBefore(steps[i], between: junctions,
+                                               from: startJunction[i - 1] + 1, to: startJunction[i])
         }
         let coords = route.geometry.coordinates.compactMap { $0.count == 2 ? (latitude: $0[1], longitude: $0[0]) : nil }
         return RoutePlan(steps: steps, coordinates: coords, distance: route.distance,
                          expectedTravelTime: route.duration, source: "OpenStreetMap")
+    }
+
+    /// Only junctions this close before a turn are counted: further back, "the 3rd left" stops helping.
+    static let countWithinMeters = 250.0
+
+    /// Side roads on the turn's side passed in the last `countWithinMeters` before it.
+    static func roadsBefore(_ step: RoutePlan.Step, between junctions: [Intersection], from: Int, to: Int) -> Int {
+        let arrow = NtorqProtocol.Maneuver.arrow(for: step.instruction)
+        let left: Bool
+        switch arrow {
+        case .left, .sharpLeft: left = true
+        case .right, .sharpRight: left = false
+        default: return 0
+        }
+        guard from < to, to <= junctions.count else { return 0 }
+        var count = 0
+        for j in junctions[from..<to] where j.location.count == 2 {
+            let d = Geo.distance(j.location[1], j.location[0], step.latitude, step.longitude)
+            if d > 15, d <= countWithinMeters, j.hasRoad(onLeft: left) { count += 1 }
+        }
+        return count > 3 ? 0 : count      // lots of tiny lanes: counting would confuse more than help
     }
 
     static func roadName(_ s: Step, latinize: (String) -> String) -> String {

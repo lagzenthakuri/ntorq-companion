@@ -214,16 +214,20 @@ final class NavigationEngine: ObservableObject {
         let next = stepIndex + 1 < steps.count ? steps[stepIndex + 1].instruction : nil
 
         let arrow = Maneuver.arrow(for: step.instruction)
-        current = StepInfo(instruction: step.instruction, arrow: arrow,
+        // "2ND LEFT", "THEN RIGHT" (alternating every 3 s), "NOW LEFT".
+        let cue = TurnCue(instruction: step.instruction, roadsBefore: step.roadsBefore,
+                          next: next, gapToNext: step.distance)
+        current = StepInfo(instruction: cue.phrase, arrow: arrow,
                            distanceMeters: toStep, next: next, remainingMeters: remaining, etaMinutes: eta)
         status = nil
-        var msg = message(action: Maneuver.action(for: step.instruction),
+        let alternate = Int(Date().timeIntervalSince1970 / 3) % 2 == 1
+        var msg = message(action: cue.line1(distance: toStep, alternate: alternate),
                           street: Maneuver.street(for: step.instruction),
                           arrow: arrow, distance: toStep)
         msg.remainingMeters = remaining
         msg.etaMinutes = eta
         onDashboard?(msg)
-        if let sentence = prompter.update(stepIndex: stepIndex, instruction: step.instruction, distance: Double(toStep)) {
+        if let sentence = prompter.update(stepIndex: stepIndex, instruction: cue.spoken, distance: Double(toStep)) {
             speak(sentence)
         }
     }
