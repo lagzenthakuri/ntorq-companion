@@ -2,12 +2,11 @@ import CoreBluetooth
 import Foundation
 import NtorqProtocol
 
-/// Task 002: connect to the cluster and **listen only**.
+/// Connects to the cluster, listens, and (Task 003) optionally sends the keepalive.
 ///
-/// The one thing this sends over the air is the standard request to enable notifications
-/// (`setNotifyValue`), which every BLE app does to receive data. It never sends
-/// a frame to the cluster: no handshake response, no keepalive, no navigation.
-/// CI greps this folder for the write call and fails if it appears.
+/// Apart from the standard request to enable notifications, the only thing ever sent is
+/// the keepalive, and only while the user has switched it on. All sending goes through
+/// `ClusterWriter`; CI enforces that.
 final class ScooterLink: NSObject, ObservableObject {
 
     enum Phase: Equatable {
@@ -25,11 +24,17 @@ final class ScooterLink: NSObject, ObservableObject {
     }
 
     struct Entry: Identifiable {
-        enum Kind { case info, gatt, frame, error }
+        enum Kind { case info, gatt, frame, sent, error }
         let id = UUID()
         let time: Date
+        /// Seconds since the current connection was made, if connected.
+        let elapsed: TimeInterval?
         let kind: Kind
         let text: String
+
+        var display: String {
+            (elapsed.map { String(format: "+%.1fs ", $0) } ?? "") + text
+        }
     }
 
     @Published private(set) var phase: Phase = .starting
@@ -37,13 +42,25 @@ final class ScooterLink: NSObject, ObservableObject {
     @Published private(set) var log: [Entry] = []
     @Published private(set) var challengeCount = 0
     @Published private(set) var frameCount = 0
+    @Published private(set) var sentCount = 0
     @Published var showAllDevices = false
+    /// Off by default. When on and listening, a keepalive goes out every 2 s.
+    @Published var keepaliveEnabled = false {
+        didSet {
+            note(.info, "Keepalive \(keepaliveEnabled ? "ON" : "OFF")")
+            updateKeepaliveTimer()
+        }
+    }
 
     private var central: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var target: CBPeripheral?
     private let serviceUUID = CBUUID(string: NtorqGatt.service)
     private let notifyUUID = CBUUID(string: NtorqGatt.notify)
+    private let writeUUID = CBUUID(string: NtorqGatt.write)
+    private var writer: ClusterWriter?
+    private var keepaliveTimer: Timer?
+    private var connectedAt: Date?
 
     override init() {
         super.init()
@@ -96,20 +113,25 @@ final class ScooterLink: NSObject, ObservableObject {
         log.removeAll()
         challengeCount = 0
         frameCount = 0
+        sentCount = 0
     }
 
     /// Plain-text log for sharing: one line per entry, tab-separated.
     func exportText() -> String {
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let header = "# Ntorq Companion Task 002 capture\n# frames=\(frameCount) challenges=\(challengeCount)\n"
-        return header + log.map { "\(fmt.string(from: $0.time))\t\($0.kind)\t\($0.text)" }.joined(separator: "\n")
+        let header = "# Ntorq Companion capture\n# received=\(frameCount) challenges=\(challengeCount) sent=\(sentCount)\n"
+        return header + log.map { e in
+            let el = e.elapsed.map { String(format: "%.2f", $0) } ?? "-"
+            return "\(fmt.string(from: e.time))\t+\(el)s\t\(e.kind)\t\(e.text)"
+        }.joined(separator: "\n")
     }
 
     // MARK: - Helpers
 
     private func note(_ kind: Entry.Kind, _ text: String) {
-        log.append(Entry(time: Date(), kind: kind, text: text))
+        let now = Date()
+        log.append(Entry(time: now, elapsed: connectedAt.map { now.timeIntervalSince($0) }, kind: kind, text: text))
         if log.count > 5000 { log.removeFirst(log.count - 5000) }
     }
 
@@ -123,6 +145,28 @@ final class ScooterLink: NSObject, ObservableObject {
         } else {
             found.append(Found(id: p.identifier, name: name, rssi: rssi,
                                advertisesTvsService: advertisesService, alreadyConnected: alreadyConnected))
+        }
+    }
+
+    // MARK: - Keepalive
+
+    private func updateKeepaliveTimer() {
+        keepaliveTimer?.invalidate()
+        keepaliveTimer = nil
+        guard keepaliveEnabled, writer != nil, phase == .listening else { return }
+        sendKeepalive()
+        keepaliveTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.sendKeepalive()
+        }
+    }
+
+    private func sendKeepalive() {
+        guard let writer else { return }
+        if let frame = writer.sendKeepalive() {
+            sentCount += 1
+            note(.sent, "SENT keepalive: \(InboundFrame(frame).hex)")
+        } else {
+            note(.error, "Keepalive skipped: iOS send buffer full")
         }
     }
 
@@ -165,6 +209,7 @@ extension ScooterLink: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        connectedAt = Date()
         phase = .discovering
         note(.info, "Connected. Discovering all services…")
         peripheral.discoverServices(nil)   // all of them: the full map is research data
@@ -176,8 +221,11 @@ extension ScooterLink: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        phase = .disconnected
         note(error == nil ? .info : .error, "Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        phase = .disconnected
+        writer = nil
+        connectedAt = nil
+        updateKeepaliveTimer()
     }
 }
 
@@ -201,6 +249,9 @@ extension ScooterLink: CBPeripheralDelegate {
         if let error { return note(.error, "Characteristics of \(service.uuid): \(error.localizedDescription)") }
         for c in service.characteristics ?? [] {
             note(.gatt, "  Char \(c.uuid.uuidString) [\(Self.describe(c.properties))]")
+            if c.uuid == writeUUID {
+                writer = ClusterWriter(peripheral: peripheral, characteristic: c)
+            }
             let listenable = c.properties.contains(.notify) || c.properties.contains(.indicate)
             // Subscribe to the TVS notify characteristic. Other notifiers in the TVS service
             // are subscribed too, since we're mapping what this cluster actually sends.
@@ -217,6 +268,7 @@ extension ScooterLink: CBPeripheralDelegate {
         }
         phase = .listening
         note(.info, "Listening on \(c.uuid.uuidString) (notifying=\(c.isNotifying))")
+        updateKeepaliveTimer()
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
@@ -228,5 +280,10 @@ extension ScooterLink: CBPeripheralDelegate {
         let shape = frame.isWellFormed ? "" : "  [len \(frame.bytes.count), not 20/0xFF]"
         let src = c.uuid == notifyUUID ? "" : " via \(c.uuid.uuidString)"
         note(.frame, "\(frame.label)\(src): \(frame.hex)\(shape)")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        // Only called for with-response sends.
+        if let error { note(.error, "Send to \(c.uuid.uuidString) failed: \(error.localizedDescription)") }
     }
 }

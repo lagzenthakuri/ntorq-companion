@@ -7,7 +7,27 @@ Protocol background was studied from the Android project
 [TVSRideCompanion](https://github.com/athulkrishna2015/TVSRideCompanion), with thanks to its author.
 No code from it is included; this is an independent Swift implementation. See `Documentation/PROTOCOL.md`.
 
-## Task 002: listen-only connection test
+## Task 003: keepalive test
+
+**Task 002 result (2026 Race XP):** the dashboard advertises as `TVS…`, exposes the same TVS service
+(`5456534D-…`, write `5352`, notify `5354`) as the Ntorq 125, and needs no iOS pairing. It sent one all-zero
+frame, no handshake challenge and no telemetry, then dropped the link. It seems to wait for the phone to speak first.
+
+**Task 003** adds a **"Send keepalive every 2 s"** switch, off by default. The keepalive is the frame the official app
+sends every ~2 s: phone time, date, signal/battery bars. It is the only thing the app can send, enforced by CI
+(`send-guard`: all sending lives in `ClusterWriter.swift`, from one call, and only `Keepalive.build` output).
+Every log line now shows seconds since connecting.
+
+### Test procedure
+1. Force-quit **TVS Connect Nepal**. In iPhone Settings → Bluetooth, if the scooter is listed as connected,
+   tap ⓘ → Disconnect (do not "Forget").
+2. Ignition ON, scooter parked. Open Ntorq Companion → Scan → tap the scooter, keepalive **off**.
+   Note the `+N.Ns` of the disconnect (baseline).
+3. Turn keepalive **on**, connect again. Watch for: does it stay connected past the baseline? do green frames
+   (telemetry) start? does the dashboard clock change or a phone/BT icon appear?
+4. Share the exported log (it has exact timings) and a photo of the dashboard.
+
+## Task 002: listen-only connection test (done)
 
 **Goal:** prove an iPhone can connect directly to the Race XP dashboard and receive its data,
 and capture the handshake challenge. **Nothing is sent to the scooter.** The only Bluetooth request

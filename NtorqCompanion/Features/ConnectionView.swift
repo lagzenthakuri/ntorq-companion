@@ -10,9 +10,13 @@ struct ConnectionView: View {
                     LabeledContent("Status", value: statusText)
                     LabeledContent("Frames received", value: "\(link.frameCount)")
                     LabeledContent("Challenges seen", value: "\(link.challengeCount)")
+                    LabeledContent("Keepalives sent", value: "\(link.sentCount)")
+                    Toggle("Send keepalive every 2 s", isOn: $link.keepaliveEnabled)
                     controls
                 } footer: {
-                    Text("Listen-only. This build never sends data to the scooter.")
+                    Text(link.keepaliveEnabled
+                         ? "Sending the keepalive (phone time and date). Nothing else is ever sent."
+                         : "Listen-only. Turn on the keepalive to send the phone's time and date to the dashboard.")
                 }
 
                 if showDevices {
@@ -30,7 +34,7 @@ struct ConnectionView: View {
 
                 Section {
                     ForEach(link.log.suffix(300).reversed()) { e in
-                        Text(e.text)
+                        Text(e.display)
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(color(e.kind))
                             .textSelection(.enabled)
@@ -103,6 +107,7 @@ struct ConnectionView: View {
         case .info: return .primary
         case .gatt: return .blue
         case .frame: return .green
+        case .sent: return .orange
         case .error: return .red
         }
     }
