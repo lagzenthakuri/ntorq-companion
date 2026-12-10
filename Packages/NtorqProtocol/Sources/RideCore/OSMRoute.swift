@@ -10,6 +10,13 @@ public struct RoutePlan: Equatable, Sendable {
         public var longitude: Double
         /// Metres from this manoeuvre to the next one.
         public var distance: Double
+
+        public init(instruction: String, latitude: Double, longitude: Double, distance: Double) {
+            self.instruction = instruction
+            self.latitude = latitude
+            self.longitude = longitude
+            self.distance = distance
+        }
     }
 
     public var steps: [Step]
@@ -18,6 +25,15 @@ public struct RoutePlan: Equatable, Sendable {
     public var distance: Double
     public var expectedTravelTime: Double
     public var source: String
+
+    public init(steps: [Step], coordinates: [(latitude: Double, longitude: Double)], distance: Double,
+                expectedTravelTime: Double, source: String) {
+        self.steps = steps
+        self.coordinates = coordinates
+        self.distance = distance
+        self.expectedTravelTime = expectedTravelTime
+        self.source = source
+    }
 
     public static func == (a: RoutePlan, b: RoutePlan) -> Bool {
         a.steps == b.steps && a.distance == b.distance && a.expectedTravelTime == b.expectedTravelTime
