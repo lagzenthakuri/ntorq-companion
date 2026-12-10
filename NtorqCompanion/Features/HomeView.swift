@@ -369,6 +369,8 @@ private struct DeviceList: View {
 private struct SendCard: View {
     @EnvironmentObject private var link: ScooterLink
     @State private var message = ScooterLink.DashboardMessage()
+    @State private var arrowTest: Task<Void, Never>?
+    @State private var testingArrow: Arrow?
 
     var body: some View {
         Card(title: "Show text on the dashboard") {
@@ -413,6 +415,16 @@ private struct SendCard: View {
             Stepper(value: $message.distanceMeters, in: 0...9950, step: 50) {
                 Text("Distance: **\(message.distanceMeters) m**")
             }
+
+            Button { arrowTest == nil ? startArrowTest() : stopArrowTest() } label: {
+                Label(arrowTest == nil ? "Test all arrows" : "Stop arrow test (\(testingArrow.map { "\($0.rawValue)" } ?? "-")/8)",
+                      systemImage: "arrow.triangle.turn.up.right.diamond")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!link.isConnected)
+            Text("Shows ARROW 0 to ARROW 8, 5 seconds each. Photograph the dashboard for each one so we can see which arrows it draws.")
+                .font(.caption).foregroundStyle(Theme.secondary)
             }
 
             HStack {
@@ -439,12 +451,33 @@ private struct SendCard: View {
                 .controlSize(.large)
             }
 
-            Text(link.isConnected
-                 ? "Repeated every second until you tap Stop."
-                 : "Connect first.")
+            Text(!link.isConnected ? "Connect first."
+                 : message.mode == .navigation ? "Stays on until you tap Stop."
+                 : "The dashboard shows messages for about 3 seconds, like a call alert. Use Navigation for text that stays.")
                 .font(.footnote).foregroundStyle(Theme.secondary)
         }
         .opacity(link.isConnected ? 1 : 0.6)
+        .onDisappear { stopArrowTest() }
+    }
+
+    private func startArrowTest() {
+        arrowTest = Task { @MainActor in
+            for arrow in Arrow.allCases {
+                testingArrow = arrow
+                link.show(.init(line1: "ARROW \(arrow.rawValue)", line2: "", arrow: arrow,
+                                distanceMeters: (Int(arrow.rawValue) + 1) * 100, mode: .navigation))
+                try? await Task.sleep(for: .seconds(5))
+                if Task.isCancelled { return }
+            }
+            stopArrowTest()
+        }
+    }
+
+    private func stopArrowTest() {
+        arrowTest?.cancel()
+        arrowTest = nil
+        if testingArrow != nil { link.stopShowing() }
+        testingArrow = nil
     }
 }
 

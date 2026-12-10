@@ -233,7 +233,9 @@ final class ScooterLink: NSObject, ObservableObject {
         note(.info, "\(isNew ? "Showing" : "Updated"): \"\(DashboardText.sanitize(message.line1))\" / \"\(DashboardText.sanitize(message.line2))\"")
         dashboardTimer?.invalidate()
         sendDashboard()
-        dashboardTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // Navigation: control frame every 1.5 s like the official app. Message rows: every 1 s.
+        let interval = message.mode == .navigation ? 1.5 : 1.0
+        dashboardTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.sendDashboard()
         }
     }
@@ -270,9 +272,15 @@ final class ScooterLink: NSObject, ObservableObject {
         let logThis = dashboardTicks == 0
         switch msg.mode {
         case .navigation:
-            // Text first, then the control frame: the dashboard redraws on the control frame.
-            send(.navText(msg.line1, .primary), log: logThis)
-            if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
+            // Text only when it changes (plus once more, and every ~15 s as a safety net).
+            // Re-sending text every tick made the dashboard redraw the text alone, without the
+            // distance and arrow, so they flickered or went missing.
+            let sendText = dashboardTicks < 2 || dashboardTicks % 10 == 0
+            if sendText {
+                send(.navText(msg.line1, .primary), log: logThis)
+                if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
+            }
+            // The control frame carries distance/arrow and keeps navigation open.
             send(.navControl(NavControl(distanceMeters: msg.distanceMeters, etaMinutes: msg.etaMinutes,
                                         remainingMeters: msg.remainingMeters, arrow: msg.arrow,
                                         rows: rows, active: true)), log: logThis)
