@@ -26,15 +26,17 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Connect automatically", isOn: $link.autoConnect)
                     Toggle("Keep connection alive", isOn: $link.keepaliveEnabled)
                     Button("Forget saved scooter", role: .destructive) { link.forgetScooter() }
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Keepalive sends the phone's time every 2 s, like the official app. Without it the dashboard disconnects. Leave on.")
+                    Text("Auto-connect: once you've connected one time, the app reconnects by itself when the scooter is on and nearby, also in the background. Keepalive sends the phone's time every 2 s; without it the dashboard disconnects.")
                 }
 
                 Section {
+                    Text("Ntorq Companion 0.7 · open source (MIT)").foregroundStyle(.secondary)
                     NavigationLink { LogView() } label: { Label("Technical log", systemImage: "doc.text.magnifyingglass") }
                 }
             }

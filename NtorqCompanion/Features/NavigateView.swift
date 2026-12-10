@@ -41,7 +41,7 @@ struct NavigateView: View {
                     }
                     .padding()
                 }
-                .background(Color(.systemGroupedBackground))
+                .background(Theme.background)
             }
             .navigationTitle("Navigate")
             .navigationBarTitleDisplayMode(.inline)

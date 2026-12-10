@@ -18,8 +18,8 @@ targets:
       path: NtorqCompanion/Info.plist
       properties:
         CFBundleDisplayName: Ntorq Companion
-        CFBundleShortVersionString: "0.6.0"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "0.7.0"
+        CFBundleVersion: "7"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: Ntorq Companion connects to your scooter's dashboard over Bluetooth.

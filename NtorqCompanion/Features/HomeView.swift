@@ -1,5 +1,6 @@
-import SwiftUI
+import MapKit
 import NtorqProtocol
+import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var link: ScooterLink
@@ -8,64 +9,76 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    ConnectCard()
-                    SendCard()
-                    ReceivedCard()
+                    StatusCard()
+                    HealthCard()
+                    FindScooterCard()
+                    NavigationLink { SendTextView() } label: {
+                        HStack {
+                            Image(systemName: "text.bubble.fill").foregroundStyle(Theme.accent)
+                            Text("Send text to the dashboard").fontWeight(.semibold)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+                        }
+                        .padding()
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Ntorq Companion")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { LogView() } label: {
-                        Label("Technical log", systemImage: "doc.text.magnifyingglass")
-                    }
-                }
-            }
+            .background(Theme.background)
+            .navigationTitle("Ntorq")
         }
     }
 }
 
-// MARK: - 1. Connect
+// MARK: - Connection status (connects by itself)
 
-private struct ConnectCard: View {
+private struct StatusCard: View {
     @EnvironmentObject private var link: ScooterLink
 
     var body: some View {
-        Card(step: 1, title: "Connect to your scooter") {
-            HStack(spacing: 12) {
-                Image(systemName: status.icon)
-                    .font(.title)
-                    .foregroundStyle(status.color)
-                    .frame(width: 36)
+        Card(title: "Scooter") {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(status.color.opacity(0.18)).frame(width: 52, height: 52)
+                    Image(systemName: status.icon).font(.title2).foregroundStyle(status.color)
+                        .symbolEffect(.pulse, isActive: link.phase == .waiting || link.phase == .scanning)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(status.title).font(.title3.weight(.semibold))
-                    Text(status.detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(status.detail).font(.subheadline).foregroundStyle(Theme.secondary)
                 }
             }
-
-            mainButton
-
-            if link.phase == .scanning || link.phase == .idle && !link.found.isEmpty || link.phase == .disconnected && !link.found.isEmpty {
+            if let s = link.speedometer, link.isConnected {
+                HStack {
+                    Stat(value: "\(s.speedKph)", label: "km/h")
+                    Stat(value: String(format: "%.1f", s.distanceKm), label: "km (as on dashboard)")
+                }
+            }
+            button
+            if link.phase == .scanning || (link.phase == .idle && !link.hasSavedScooter && !link.found.isEmpty) {
                 DeviceList()
             }
         }
     }
 
-    @ViewBuilder private var mainButton: some View {
+    @ViewBuilder private var button: some View {
         switch link.phase {
-        case .idle, .disconnected:
-            Button { link.startScan() } label: {
-                Label("Connect", systemImage: "antenna.radiowaves.left.and.right").frame(maxWidth: .infinity)
+        case .idle:
+            Button { link.connectTapped() } label: {
+                Label(link.hasSavedScooter ? "Connect" : "Find my scooter", systemImage: "antenna.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
         case .scanning:
             Button { link.stopScan() } label: { Text("Stop searching").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)
-        case .connecting, .settingUp, .connected:
-            Button(role: .destructive) { link.disconnect() } label: { Text("Disconnect").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered).controlSize(.large)
+        case .waiting, .connecting, .settingUp, .connected:
+            Button(role: .destructive) { link.disconnect() } label: {
+                Text(link.isConnected ? "Disconnect" : "Stop waiting").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).controlSize(.large)
         default:
             EmptyView()
         }
@@ -74,29 +87,191 @@ private struct ConnectCard: View {
     private var status: (icon: String, color: Color, title: String, detail: String) {
         switch link.phase {
         case .starting:
-            return ("hourglass", .secondary, "Starting…", "Getting Bluetooth ready.")
+            return ("hourglass", Theme.secondary, "Starting…", "Getting Bluetooth ready.")
         case .bluetoothOff:
-            return ("exclamationmark.triangle.fill", .orange, "Bluetooth is off", "Turn on Bluetooth in Control Centre.")
+            return ("exclamationmark.triangle.fill", Theme.warning, "Bluetooth is off", "Turn on Bluetooth in Control Centre.")
         case .unauthorized:
-            return ("lock.fill", .orange, "Bluetooth not allowed", "Settings → Ntorq Companion → turn on Bluetooth.")
+            return ("lock.fill", Theme.warning, "Bluetooth not allowed", "Settings → Ntorq Companion → Bluetooth.")
         case .unsupported:
-            return ("xmark.octagon.fill", .red, "Not supported", "This device has no Bluetooth LE.")
+            return ("xmark.octagon.fill", Theme.error, "Not supported", "This device has no Bluetooth LE.")
         case .idle:
-            return ("scooter", .secondary, "Not connected",
-                    "Close the TVS Connect app, turn the scooter's ignition ON, then tap Connect.")
-        case .disconnected:
-            let after = link.lastDropAfter.map { String(format: "Last connection lasted %.0f s. ", $0) } ?? ""
-            return ("bolt.horizontal.circle", .orange, "Disconnected", after + "Tap Connect to try again.")
+            if link.hasSavedScooter {
+                return ("scooter", Theme.secondary, "Not connected",
+                        link.autoConnect ? "Tap Connect, or turn auto-connect on in Settings." : "Auto-connect is off. Tap Connect.")
+            }
+            return ("scooter", Theme.secondary, "No scooter yet",
+                    "Close TVS Connect, turn the ignition ON, then tap Find my scooter.")
+        case .waiting:
+            return ("antenna.radiowaves.left.and.right", Theme.accent, "Waiting for scooter",
+                    "Connects by itself when the ignition is on and you're nearby, even with the app in the background.")
         case .scanning:
-            return ("magnifyingglass", .blue, "Searching…", "Tap your scooter below. It's usually named TVS followed by numbers.")
+            return ("magnifyingglass", Theme.accent, "Searching…", "Tap your scooter below (usually TVS + numbers).")
         case .connecting(let name):
-            return ("arrow.triangle.2.circlepath", .blue, "Connecting…", name)
+            return ("arrow.triangle.2.circlepath", Theme.accent, "Connecting…", name)
         case .settingUp:
-            return ("gearshape.2", .blue, "Setting up…", "Almost there.")
+            return ("gearshape.2", Theme.accent, "Setting up…", "Almost there.")
         case .connected:
-            return ("checkmark.circle.fill", .green, "Connected",
-                    "\(link.connectedName ?? "Scooter")" + (link.keepaliveEnabled ? " · keeping connection alive" : " · keepalive OFF"))
+            let since = link.connectedSince.map { " · since \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+            return ("checkmark.circle.fill", Theme.success, "Connected", (link.connectedName ?? "Scooter") + since)
         }
+    }
+}
+
+// MARK: - Health
+
+private struct HealthCard: View {
+    @EnvironmentObject private var link: ScooterLink
+
+    var body: some View {
+        Card(title: "Scooter health") {
+            if link.speedometer == nil && link.engine == nil {
+                Text("Connect once with the ignition on to read battery, engine temperature and fuel.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    if let e = link.engine {
+                        HealthTile(icon: "minus.plus.batteryblock.fill", title: "Battery",
+                                   value: String(format: "%.1f V", e.batteryVolts), level: HealthRules.battery(e.batteryVolts),
+                                   note: batteryNote(e.batteryVolts))
+                        HealthTile(icon: "thermometer.medium", title: "Engine",
+                                   value: "\(e.engineTempC) °C", level: HealthRules.engineTemp(e.engineTempC),
+                                   note: e.engineTempC < 50 ? "Cold" : "Normal range")
+                    }
+                    if let s = link.speedometer {
+                        HealthTile(icon: "fuelpump.fill", title: "Fuel",
+                                   value: "\(s.fuelBars)/6 bars", level: HealthRules.fuel(s.fuelBars),
+                                   note: s.fuelBars <= 1 ? "Refuel soon" : "OK")
+                    }
+                    if let st = link.status {
+                        HealthTile(icon: "wrench.and.screwdriver.fill", title: "Service",
+                                   value: st.serviceDue ? "Due" : "OK", level: st.serviceDue ? .attention : .good,
+                                   note: st.serviceDue ? "Dashboard reminder is on" : "No reminder")
+                        HealthTile(icon: "engine.combustion.fill", title: "Check engine",
+                                   value: st.milBlinkCode == 0 ? "No fault" : "Code \(st.milBlinkCode)",
+                                   level: st.milBlinkCode == 0 ? .good : .warning,
+                                   note: st.milBlinkCode == 0 ? "ECU reports no fault" : "Show this code at service")
+                    }
+                    if let e = link.engine {
+                        HealthTile(icon: "wind", title: "Intake air", value: "\(e.intakeAirC) °C", level: .good,
+                                   note: "\(e.barometricKPa) kPa air pressure")
+                    }
+                }
+                if let t = link.dataUpdatedAt {
+                    Text(link.isConnected ? "Live" : "Last known · \(t.formatted(.relative(presentation: .named)))")
+                        .font(.caption).foregroundStyle(link.isConnected ? Theme.success : Theme.secondary)
+                }
+            }
+        }
+    }
+
+    private func batteryNote(_ v: Double) -> String {
+        if v >= 13.3 { return "Charging (engine on)" }
+        if v >= 12.4 { return "Good" }
+        if v >= 11.9 { return "Weak, ride or charge" }
+        return "Low, check battery"
+    }
+}
+
+private struct HealthTile: View {
+    let icon: String
+    let title: String
+    let value: String
+    let level: HealthLevel
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: icon).foregroundStyle(color)
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(Theme.secondary)
+            }
+            Text(value).font(.title3.weight(.bold).monospacedDigit())
+            Text(note).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(level == .good ? 0 : 0.6), lineWidth: 1))
+    }
+
+    private var color: Color {
+        switch level {
+        case .good: return Theme.success
+        case .attention: return Theme.warning
+        case .warning: return Theme.error
+        }
+    }
+}
+
+// MARK: - Find my scooter
+
+private struct FindScooterCard: View {
+    @EnvironmentObject private var link: ScooterLink
+    @EnvironmentObject private var parking: ParkingTracker
+
+    var body: some View {
+        Card(title: "Find my scooter") {
+            if link.isConnected {
+                Label("With you: connected right now.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Theme.success).font(.subheadline)
+            }
+            if let spot = parking.spot {
+                Map(initialPosition: .region(MKCoordinateRegion(center: spot.coordinate,
+                                                                latitudinalMeters: 400, longitudinalMeters: 400))) {
+                    Annotation("My scooter", coordinate: spot.coordinate) {
+                        Image(systemName: "scooter")
+                            .padding(8)
+                            .background(Theme.accent, in: Circle())
+                            .foregroundStyle(.white)
+                    }
+                    UserAnnotation()
+                }
+                .frame(height: 200)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .id(spot)
+
+                HStack {
+                    Stat(value: spot.time.formatted(date: .omitted, time: .shortened), label: "parked " + dayText(spot.time))
+                    if let d = parking.distanceMeters {
+                        Stat(value: d >= 1000 ? String(format: "%.1f km", d / 1000) : "\(Int(d)) m", label: "from you")
+                    }
+                }
+                HStack {
+                    Button { parking.walkThere() } label: {
+                        Label("Walk there", systemImage: "figure.walk").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button { parking.markHere() } label: { Text("Parked here").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                }
+            } else {
+                Text("When the scooter disconnects (you switch off and walk away), the app saves where you parked.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+                Button { parking.markHere() } label: {
+                    Label("Save parking spot now", systemImage: "mappin.and.ellipse").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
+            Text("The scooter has no GPS: this is where your phone was when it disconnected, not a live tracker.")
+                .font(.caption2).foregroundStyle(Theme.secondary)
+        }
+        .onAppear { parking.startWatchingPhone() }
+        .onDisappear { parking.stopWatchingPhone() }
+    }
+
+    private func dayText(_ d: Date) -> String {
+        Calendar.current.isDateInToday(d) ? "today" : d.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+// MARK: - Send text
+
+struct SendTextView: View {
+    var body: some View {
+        ScrollView { SendCard().padding() }
+            .background(Theme.background)
+            .navigationTitle("Dashboard text")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -161,7 +336,7 @@ private struct SendCard: View {
     ]
 
     var body: some View {
-        Card(step: 2, title: "Show text on the dashboard") {
+        Card(title: "Show text on the dashboard") {
             Picker("Send as", selection: $message.mode) {
                 ForEach(ScooterLink.TextMode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -189,7 +364,7 @@ private struct SendCard: View {
                                     Text(label).font(.caption2)
                                 }
                                 .frame(width: 64, height: 54)
-                                .background(message.arrow == arrow ? Color.accentColor.opacity(0.2) : Color(.tertiarySystemFill),
+                                .background(message.arrow == arrow ? Color.accentColor.opacity(0.2) : Theme.elevated,
                                             in: RoundedRectangle(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10)
                                     .stroke(message.arrow == arrow ? Color.accentColor : .clear, lineWidth: 2))
@@ -230,8 +405,8 @@ private struct SendCard: View {
             }
 
             Text(link.isConnected
-                 ? "The text is sent like a navigation instruction and repeated every 1.5 s until you tap Stop. Look at the dashboard and tell us what appears."
-                 : "Connect first (step 1).")
+                 ? "Repeated every second until you tap Stop."
+                 : "Connect first.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .opacity(link.isConnected ? 1 : 0.6)
@@ -271,50 +446,13 @@ private struct LineField: View {
     }
 }
 
-// MARK: - 3. Received
-
-private struct ReceivedCard: View {
-    @EnvironmentObject private var link: ScooterLink
-
-    var body: some View {
-        Card(step: 3, title: "Scooter data (live)") {
-            if let s = link.speedometer {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                    GridRow {
-                        Stat(value: "\(s.speedKph) km/h", label: "Speed")
-                        Stat(value: String(format: "%.1f km", s.distanceKm), label: "Trip / odometer (as shown)")
-                    }
-                    GridRow {
-                        Stat(value: "\(s.fuelBars)/6", label: "Fuel bars")
-                        Stat(value: s.ignitionText, label: "Ignition")
-                    }
-                }
-            } else {
-                Text(link.isConnected ? "Waiting for data…" : "Connect to see speed, distance and fuel.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-
-            Divider()
-            Text("Messages to the dashboard").font(.subheadline.weight(.medium))
-            HStack {
-                Stat(value: "\(link.acceptedCount)", label: "accepted")
-                Stat(value: "\(link.rejectedCount)", label: "refused")
-                Stat(value: "\(link.receivedCount)", label: "received")
-            }
-            if let why = link.lastRejection {
-                Text("Last refusal: \(why)").font(.caption).foregroundStyle(.red)
-            }
-        }
-    }
-}
-
 struct Stat: View {
     let value: String
     let label: String
     var body: some View {
         VStack(alignment: .leading) {
             Text(value).font(.title2.weight(.bold).monospacedDigit())
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(Theme.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -341,7 +479,7 @@ struct Card<Content: View>: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
-                        .background(Color.accentColor, in: Circle())
+                        .background(Theme.accent, in: Circle())
                 }
                 Text(title).font(.headline)
             }
@@ -349,6 +487,6 @@ struct Card<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18))
     }
 }
