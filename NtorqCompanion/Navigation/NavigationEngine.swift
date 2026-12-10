@@ -33,6 +33,16 @@ final class NavigationEngine: ObservableObject {
     @Published private(set) var current: StepInfo?
     @Published private(set) var status: String?
 
+    /// Spoken directions (in the app, so Google Maps isn't needed for voice).
+    @Published var voiceOn = UserDefaults.standard.object(forKey: "voiceGuidance") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(voiceOn, forKey: "voiceGuidance")
+            if !voiceOn { voice.stop() }
+        }
+    }
+    private let voice = VoiceGuide()
+    private var prompter = VoicePrompter()
+
     /// Called with each dashboard update; nil means stop showing.
     var onDashboard: ((ScooterLink.DashboardMessage?) -> Void)?
 
@@ -115,6 +125,7 @@ final class NavigationEngine: ObservableObject {
             switch result {
             case .success(let plan):
                 self.route = plan
+                self.prompter = VoicePrompter()
                 self.stepIndex = plan.steps.firstIndex { $0.distance > 0 } ?? 0
                 self.status = nil
                 if self.isNavigating, let loc = self.lastLocation { self.update(with: loc) }
@@ -131,6 +142,7 @@ final class NavigationEngine: ObservableObject {
         isNavigating = true
         arrived = false
         trip += 1
+        prompter = VoicePrompter()
         location.start(.navigation, accuracy: kCLLocationAccuracyBestForNavigation, background: true) { [weak self] loc in
             guard loc.horizontalAccuracy < 100 else { return }
             self?.lastLocation = loc
@@ -143,6 +155,7 @@ final class NavigationEngine: ObservableObject {
         guard isNavigating else { return }
         isNavigating = false
         current = nil
+        voice.stop()
         location.stop(.navigation)
         onDashboard?(nil)
     }
@@ -169,6 +182,7 @@ final class NavigationEngine: ObservableObject {
             lastReroute = Date()
             status = "Rerouting…"
             onDashboard?(message(action: "REROUTING", street: "", arrow: .straight, distance: 0))
+            speak("Rerouting")
             calculateRoute()
             return
         }
@@ -183,6 +197,7 @@ final class NavigationEngine: ObservableObject {
             current = StepInfo(instruction: "You have arrived", arrow: .destination, distanceMeters: 0,
                                next: nil, remainingMeters: 0, etaMinutes: 0)
             onDashboard?(message(action: "ARRIVED", street: "", arrow: .destination, distance: 0))
+            speak("You have arrived")
             let thisTrip = trip
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
                 guard let self, self.trip == thisTrip, self.arrived else { return }
@@ -208,6 +223,13 @@ final class NavigationEngine: ObservableObject {
         msg.remainingMeters = remaining
         msg.etaMinutes = eta
         onDashboard?(msg)
+        if let sentence = prompter.update(stepIndex: stepIndex, instruction: step.instruction, distance: Double(toStep)) {
+            speak(sentence)
+        }
+    }
+
+    private func speak(_ text: String) {
+        if voiceOn { voice.say(text) }
     }
 
     private func message(action: String, street: String, arrow: Arrow, distance: Int) -> ScooterLink.DashboardMessage {

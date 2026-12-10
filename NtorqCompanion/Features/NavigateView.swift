@@ -10,52 +10,212 @@ struct NavigateView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Map(position: $camera) {
-                    UserAnnotation()
-                    if let line = nav.routeLine {
-                        MapPolyline(line).stroke(Theme.accent, lineWidth: 6)
-                    }
-                    if let d = nav.destination {
-                        Marker(d.name ?? "Destination", coordinate: d.placemark.coordinate)
-                    }
-                }
-                .frame(height: nav.isNavigating ? 240 : 300)
-                .onChange(of: nav.route) { _, route in
-                    guard route != nil, let line = nav.routeLine, !nav.isNavigating else { return }
-                    let r = line.boundingMapRect
-                    withAnimation { camera = .rect(r.insetBy(dx: -r.width * 0.15 - 300, dy: -r.height * 0.15 - 300)) }
-                }
-                .onChange(of: nav.isNavigating) { _, on in
-                    withAnimation { camera = on ? .userLocation(followsHeading: true, fallback: .automatic)
-                                                : .userLocation(fallback: .automatic) }
-                }
-
-                ScrollView {
-                    VStack(spacing: 16) {
-                        if !link.isConnected {
-                            Label("Not connected to the scooter. Directions will show here, but not on the dashboard until you connect.",
-                                  systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(Theme.warning)
-                        }
-                        if nav.isNavigating {
-                            CurrentStepCard()
-                        } else if nav.route != nil {
-                            RouteCard()
-                        } else if nav.destination != nil {
-                            PendingRouteCard()
-                        } else {
-                            SearchCard()
-                        }
-                    }
-                    .padding()
-                }
-                .background(Theme.background)
+            if nav.isNavigating {
+                NavigatingView()
+            } else {
+                planner
             }
-            .navigationTitle("Navigate")
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear { nav.requestLocation() }
         }
+    }
+
+    /// Search, pick a place, look at the route, start.
+    private var planner: some View {
+        VStack(spacing: 0) {
+            Map(position: $camera) {
+                UserAnnotation()
+                if let line = nav.routeLine {
+                    MapPolyline(line).stroke(Theme.accent, lineWidth: 6)
+                }
+                if let d = nav.destination {
+                    Marker(d.name ?? "Destination", coordinate: d.placemark.coordinate)
+                }
+            }
+            .frame(height: 300)
+            .onChange(of: nav.route) { _, route in
+                guard route != nil, let line = nav.routeLine else { return }
+                let r = line.boundingMapRect
+                withAnimation { camera = .rect(r.insetBy(dx: -r.width * 0.15 - 300, dy: -r.height * 0.15 - 300)) }
+            }
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    if !link.isConnected {
+                        Label("Not connected to the scooter. Directions will show on the phone, but not on the dashboard until you connect.",
+                              systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(Theme.warning)
+                    }
+                    if nav.route != nil {
+                        RouteCard()
+                    } else if nav.destination != nil {
+                        PendingRouteCard()
+                    } else {
+                        SearchCard()
+                    }
+                }
+                .padding()
+            }
+            .background(Theme.background)
+        }
+        .navigationTitle("Navigate")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { nav.requestLocation() }
+    }
+}
+
+// MARK: - While riding
+
+/// Full-screen riding view: map following you, the next turn big at the top,
+/// arrival time and controls at the bottom. Keeps the screen on.
+private struct NavigatingView: View {
+    @EnvironmentObject private var nav: NavigationEngine
+    @State private var camera: MapCameraPosition = .userLocation(followsHeading: true, fallback: .automatic)
+
+    var body: some View {
+        ZStack {
+            Map(position: $camera) {
+                UserAnnotation()
+                if let line = nav.routeLine {
+                    MapPolyline(line).stroke(Theme.accent, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+                }
+                if let d = nav.destination {
+                    Marker(d.name ?? "Destination", systemImage: "flag.checkered", coordinate: d.placemark.coordinate)
+                        .tint(Theme.error)
+                }
+            }
+            .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            .mapControls { MapCompass() }
+            .ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                TurnBanner()
+                Spacer()
+                if !camera.followsUserLocation {
+                    HStack {
+                        Spacer()
+                        Button {
+                            withAnimation { camera = .userLocation(followsHeading: true, fallback: .automatic) }
+                        } label: {
+                            Label("Re-centre", systemImage: "location.north.line.fill")
+                                .font(.headline).padding(.horizontal, 16).padding(.vertical, 12)
+                                .background(Theme.surface, in: Capsule())
+                        }
+                    }
+                }
+                TripBar()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+}
+
+/// The next manoeuvre: arrow, distance, what to do, and the one after it.
+private struct TurnBanner: View {
+    @EnvironmentObject private var nav: NavigationEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let c = nav.current {
+                HStack(alignment: .center, spacing: 16) {
+                    Image(systemName: ArrowSymbol.name(c.arrow))
+                        .font(.system(size: 46, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .frame(width: 76, height: 76)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 18))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.arrow == .destination ? "Arrived" : Format.distance(meters: Double(c.distanceMeters)))
+                            .font(.system(size: 40, weight: .heavy).monospacedDigit())
+                            .minimumScaleFactor(0.6).lineLimit(1)
+                        Text(c.instruction)
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(2).minimumScaleFactor(0.8)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+
+                if let status = nav.status {
+                    Divider().overlay(Theme.elevated)
+                    Label(status, systemImage: "arrow.triangle.2.circlepath")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.warning)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                } else if let next = c.next {
+                    Divider().overlay(Theme.elevated)
+                    HStack(spacing: 8) {
+                        Text("Then").font(.subheadline).foregroundStyle(Theme.secondary)
+                        Image(systemName: ArrowSymbol.name(Maneuver.arrow(for: next)))
+                        Text(next).font(.subheadline.weight(.medium)).lineLimit(1)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    ProgressView()
+                    Text(nav.status ?? "Finding your position…").font(.headline)
+                }
+                .padding(20)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+    }
+}
+
+/// Arrival time, time and distance left, and the controls.
+private struct TripBar: View {
+    @EnvironmentObject private var nav: NavigationEngine
+    @EnvironmentObject private var link: ScooterLink
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let c = nav.current {
+                HStack {
+                    big(Date().addingTimeInterval(Double(c.etaMinutes) * 60).formatted(date: .omitted, time: .shortened), "arrival")
+                    big("\(c.etaMinutes) min", "left")
+                    big(Format.distance(meters: Double(c.remainingMeters)), "to go")
+                }
+            }
+            HStack(spacing: 10) {
+                Button { nav.voiceOn.toggle() } label: {
+                    Image(systemName: nav.voiceOn ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel(nav.voiceOn ? "Mute voice" : "Unmute voice")
+
+                Label(link.showing != nil ? "Dashboard" : "Dashboard off",
+                      systemImage: link.showing != nil ? "checkmark.circle.fill" : "xmark.circle")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(link.showing != nil ? Theme.success : Theme.secondary)
+                    .frame(maxWidth: .infinity)
+
+                Button { nav.openInGoogleMaps() } label: { Image(systemName: "map").frame(width: 24, height: 24) }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Open in Google Maps")
+
+                Button(role: .destructive) { nav.stop() } label: {
+                    Text("End").fontWeight(.bold).frame(width: 64)
+                }
+                .buttonStyle(.borderedProminent).tint(Theme.error)
+            }
+            .controlSize(.large)
+        }
+        .padding(16)
+        .background(Theme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 4)
+    }
+
+    private func big(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.title2.weight(.bold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+            Text(label).font(.caption).foregroundStyle(Theme.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -156,51 +316,4 @@ private struct RouteCard: View {
                 .frame(maxWidth: .infinity)
         }
     }
-}
-
-private struct CurrentStepCard: View {
-    @EnvironmentObject private var nav: NavigationEngine
-    @EnvironmentObject private var link: ScooterLink
-
-    var body: some View {
-        Card(title: "Navigating") {
-            if let s = nav.status { Text(s).font(.footnote).foregroundStyle(Theme.warning) }
-            if let c = nav.current {
-                HStack(spacing: 16) {
-                    Image(systemName: ArrowSymbol.name(c.arrow))
-                        .font(.system(size: 54, weight: .bold))
-                        .foregroundStyle(.blue)
-                        .frame(width: 70)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(Format.distance(meters: Double(c.distanceMeters))).font(.largeTitle.weight(.bold).monospacedDigit())
-                        Text(c.instruction).font(.headline)
-                    }
-                }
-                if let next = c.next {
-                    Text("Then: \(next)").font(.subheadline).foregroundStyle(Theme.secondary)
-                }
-                HStack {
-                    Stat(value: Format.distance(meters: Double(c.remainingMeters)), label: "remaining")
-                    Stat(value: "\(c.etaMinutes) min", label: "time left")
-                }
-            } else {
-                ProgressView("Waiting for GPS…")
-            }
-            Label(link.showing != nil ? "Sending to dashboard" : "Not on dashboard (connect first)",
-                  systemImage: link.showing != nil ? "checkmark.circle.fill" : "xmark.circle")
-                .font(.footnote).foregroundStyle(link.showing != nil ? .green : .secondary)
-            HStack {
-                Button { nav.openInGoogleMaps() } label: {
-                    Label("Google Maps voice", systemImage: "speaker.wave.2.fill").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                Button(role: .destructive) { nav.stop() } label: { Text("Stop").frame(maxWidth: .infinity) }
-                    .buttonStyle(.borderedProminent)
-            }
-            .controlSize(.large)
-            Text("Keep this app running in the background (blue location pill) so the dashboard keeps updating while Google Maps speaks.")
-                .font(.caption).foregroundStyle(Theme.secondary)
-        }
-    }
-
 }
