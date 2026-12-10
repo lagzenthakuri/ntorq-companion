@@ -1,3 +1,4 @@
+import CallKit
 import CoreBluetooth
 import Foundation
 import NtorqProtocol
@@ -50,6 +51,14 @@ final class ScooterLink: NSObject, ObservableObject {
         var arrow: Arrow = .straight
         var distanceMeters = 200
         var mode: TextMode = .navigation
+        var etaMinutes = 0
+        var remainingMeters = 0
+
+        /// Same text and arrow (distance may differ).
+        func sameInstruction(as other: DashboardMessage?) -> Bool {
+            guard let other else { return false }
+            return line1 == other.line1 && line2 == other.line2 && arrow == other.arrow && mode == other.mode
+        }
     }
 
     // MARK: Published state
@@ -71,6 +80,13 @@ final class ScooterLink: NSObject, ObservableObject {
     /// The message currently being shown on the dashboard, or nil.
     @Published private(set) var showing: DashboardMessage?
     @Published var showAllDevices = false
+    /// Show "INCOMING CALL" on the dashboard while the phone rings.
+    @Published var callAlertsEnabled = UserDefaults.standard.object(forKey: "callAlerts") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(callAlertsEnabled, forKey: "callAlerts") }
+    }
+    @Published var callAlertMode: TextMode = TextMode(rawValue: UserDefaults.standard.string(forKey: "callAlertMode") ?? "") ?? .navigation {
+        didSet { UserDefaults.standard.set(callAlertMode.rawValue, forKey: "callAlertMode") }
+    }
     /// On by default: without it the dashboard drops the link.
     @Published var keepaliveEnabled = true {
         didSet {
@@ -102,6 +118,9 @@ final class ScooterLink: NSObject, ObservableObject {
     private let notifyUUID = CBUUID(string: NtorqGatt.notify)
     private let writeUUID = CBUUID(string: NtorqGatt.write)
     private let savedScooterKey = "savedScooterId"
+    private let callObserver = CXCallObserver()
+    /// Set while a call alert is on screen: what to restore afterwards (inner nil = nothing).
+    private var beforeCall: DashboardMessage??
 
     private var savedScooterId: UUID? {
         get { UserDefaults.standard.string(forKey: savedScooterKey).flatMap(UUID.init) }
@@ -111,6 +130,7 @@ final class ScooterLink: NSObject, ObservableObject {
     override init() {
         super.init()
         central = CBCentralManager(delegate: self, queue: nil)
+        callObserver.setDelegate(self, queue: nil)
     }
 
     var isConnected: Bool { phase == .connected }
@@ -176,6 +196,16 @@ final class ScooterLink: NSObject, ObservableObject {
         }
     }
 
+    /// For live navigation: updates distance silently, and logs only when the instruction changes.
+    func showLive(_ message: DashboardMessage) {
+        guard isConnected, beforeCall == nil else { return }
+        if message.sameInstruction(as: showing) {
+            showing = message           // picked up on the next 1.5 s tick
+        } else {
+            show(message)
+        }
+    }
+
     func stopShowing() {
         dashboardTimer?.invalidate()
         dashboardTimer = nil
@@ -198,7 +228,8 @@ final class ScooterLink: NSObject, ObservableObject {
         let logThis = dashboardTicks == 0          // log the first send of each message only
         switch msg.mode {
         case .navigation:
-            send(.navControl(NavControl(distanceMeters: msg.distanceMeters, arrow: msg.arrow,
+            send(.navControl(NavControl(distanceMeters: msg.distanceMeters, etaMinutes: msg.etaMinutes,
+                                        remainingMeters: msg.remainingMeters, arrow: msg.arrow,
                                         rows: rows, active: true)), log: logThis)
             send(.navText(msg.line1, .primary), log: logThis)
             if rows == 2 { send(.navText(msg.line2, .secondary), log: logThis) }
@@ -437,5 +468,24 @@ extension ScooterLink: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
         finishSend(error: error)
+    }
+}
+
+// MARK: - Incoming calls
+
+extension ScooterLink: CXCallObserverDelegate {
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        let ringing = !call.isOutgoing && !call.hasConnected && !call.hasEnded
+        if ringing {
+            guard callAlertsEnabled, isConnected, beforeCall == nil else { return }
+            beforeCall = .some(showing)
+            note(.info, "Incoming call")
+            show(DashboardMessage(line1: "INCOMING", line2: "CALL", arrow: .straight,
+                                  distanceMeters: 0, mode: callAlertMode))
+        } else if let saved = beforeCall {
+            beforeCall = nil
+            note(.info, "Call answered or ended")
+            if let saved { show(saved) } else { stopShowing() }
+        }
     }
 }

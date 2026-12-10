@@ -6,18 +6,6 @@ struct LogView: View {
 
     var body: some View {
         List {
-            Section {
-                Toggle("Keep connection alive", isOn: $link.keepaliveEnabled)
-            } footer: {
-                Text("Sends the phone's time and date every 2 s, like the official app. Without it the dashboard disconnects after a few seconds. Leave on.")
-            }
-
-            Section {
-                Button("Forget saved scooter", role: .destructive) { link.forgetScooter() }
-            } footer: {
-                Text("The app reconnects to the last scooter automatically. Use this if you change scooters.")
-            }
-
             Section("Colours: received = green · sent = orange · error = red") {
                 if link.log.isEmpty {
                     Text("Empty").foregroundStyle(.secondary)

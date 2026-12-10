@@ -7,6 +7,25 @@ Protocol background was studied from the Android project
 [TVSRideCompanion](https://github.com/athulkrishna2015/TVSRideCompanion), with thanks to its author.
 No code from it is included; this is an independent Swift implementation. See `Documentation/PROTOCOL.md`.
 
+## Task 006: navigation and call alerts
+
+The app now has three tabs:
+
+- **Dashboard**: connect, send your own text, live scooter data.
+- **Navigate**: search a destination, see the route (Apple Maps), tap **Start**. Each turn goes to the dashboard
+  as arrow + distance + short instruction/street, updated as you ride; reroutes if you go off the route.
+  **Google Maps voice** opens Google Maps to the same place for spoken directions while this app keeps feeding
+  the dashboard in the background.
+- **Settings**: incoming-call alert (dashboard shows INCOMING CALL while ringing), keepalive, technical log.
+
+What iOS does not allow, and so is not in the app:
+- Reading Google Maps' (or any other app's) directions. Routes come from Apple Maps instead.
+- Reading WhatsApp / Instagram / SMS or any other app's notifications. Only accessories implementing Apple's
+  notification service (ANCS, used by smartwatches) receive them, and the TVS dashboard does not.
+- The caller's name or number (CallKit only says that a call is ringing).
+
+Apple Maps road coverage in Nepal may be limited; if no route is found, that is the reason.
+
 ## Task 005: reliable sending + live data
 
 **Task 004 result:** link stays up with the keepalive (75 s+), the dashboard shows the Bluetooth icon, and the

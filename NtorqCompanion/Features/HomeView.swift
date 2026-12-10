@@ -308,7 +308,7 @@ private struct ReceivedCard: View {
     }
 }
 
-private struct Stat: View {
+struct Stat: View {
     let value: String
     let label: String
     var body: some View {

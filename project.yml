@@ -18,11 +18,14 @@ targets:
       path: NtorqCompanion/Info.plist
       properties:
         CFBundleDisplayName: Ntorq Companion
-        CFBundleShortVersionString: "0.5.0"
-        CFBundleVersion: "5"
+        CFBundleShortVersionString: "0.6.0"
+        CFBundleVersion: "6"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: Ntorq Companion connects to your scooter's dashboard over Bluetooth.
+        NSLocationWhenInUseUsageDescription: Your location is used to give turn-by-turn directions on the scooter's dashboard.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Your location is used to keep directions updating on the dashboard while the app is in the background.
+        UIBackgroundModes: [bluetooth-central, location]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ntorqcompanion.app
