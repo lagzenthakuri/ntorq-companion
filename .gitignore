@@ -1,0 +1,8 @@
+*.xcodeproj/
+NtorqCompanion/Info.plist
+build/
+.build/
+.swiftpm/
+DerivedData/
+*.ipa
+Payload/

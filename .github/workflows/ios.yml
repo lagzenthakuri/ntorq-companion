@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  read-only-guard:
+    # Task 002 must never send frames to the scooter.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No writes to the cluster
+        run: |
+          if grep -rn "writeValue" NtorqCompanion/; then
+            echo "::error::writeValue found. Task 002 builds are listen-only."
+            exit 1
+          fi
+
+  protocol-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test (Linux)
+        run: swift test --package-path Packages/NtorqProtocol
+
+  ios:
+    needs: [read-only-guard, protocol-tests]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build (unsigned, device)
+        run: |
+          xcodebuild -project NtorqCompanion.xcodeproj -scheme NtorqCompanion \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/NtorqCompanion.app Payload/
+          zip -qry NtorqCompanion-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NtorqCompanion-unsigned-ipa
+          path: NtorqCompanion-unsigned.ipa
