@@ -281,12 +281,13 @@ private struct FindScooterCard: View {
                         Stat(value: Format.distance(meters: d), label: "from you")
                     }
                 }
-                Button { parking.walkThereInGoogleMaps() } label: {
+                Button { parking.walkThere() } label: {
                     Label("Directions to my scooter", systemImage: "figure.walk")
                         .font(.headline).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                MapsAppPicker()
                 Button { parking.markHere() } label: { Text("I parked here instead").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
             } else {

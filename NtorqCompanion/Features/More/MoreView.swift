@@ -89,13 +89,21 @@ struct SettingsView: View {
             GalliTokenSection()
 
             Section {
+                MapsAppPicker()
+            } header: {
+                Text("Maps app")
+            } footer: {
+                Text("Opens for directions to your parked scooter, and for \"Open in maps\" while navigating. Google Maps opens in Safari if its app isn't installed.")
+            }
+
+            Section {
                 Toggle("Record rides automatically", isOn: $rides.autoDetect)
                 Toggle("Also without the scooter connected", isOn: $rides.detectWithoutScooter)
                     .disabled(!rides.autoDetect)
             } header: {
                 Text("Rides")
             } footer: {
-                Text("A ride starts after 20 s above 8 km/h (5 s with the scooter connected) and ends after 10 min stopped, or 3 min after the scooter switches off. Without the scooter the app needs location \"Always\" and may also record car or bus trips.")
+                Text("A ride starts after 20 s above 8 km/h (5 s with the scooter connected) and ends after 10 min stopped, or 1 min after the scooter switches off. Without the scooter the app needs location \"Always\" and may also record car or bus trips.")
             }
 
             Section {

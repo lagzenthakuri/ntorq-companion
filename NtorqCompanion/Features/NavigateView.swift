@@ -168,6 +168,7 @@ private struct TurnBanner: View {
 
 /// Arrival time, time and distance left, and the controls.
 private struct TripBar: View {
+    @AppStorage(MapsApp.storageKey) private var mapsApp = MapsApp.google
     @EnvironmentObject private var nav: NavigationEngine
     @EnvironmentObject private var link: ScooterLink
 
@@ -194,9 +195,9 @@ private struct TripBar: View {
                     .foregroundStyle(link.showing != nil ? Theme.success : Theme.secondary)
                     .frame(maxWidth: .infinity)
 
-                Button { nav.openInGoogleMaps() } label: { Image(systemName: "map").frame(width: 24, height: 24) }
+                Button { nav.openInMapsApp() } label: { Image(systemName: "map").frame(width: 24, height: 24) }
                     .buttonStyle(.bordered)
-                    .accessibilityLabel("Open in Google Maps")
+                    .accessibilityLabel("Open in \(mapsApp.title)")
 
                 Button(role: .destructive) { nav.stop() } label: {
                     Text("End").fontWeight(.bold).frame(width: 64)
@@ -265,6 +266,7 @@ private struct SearchCard: View {
 
 /// A place is chosen but there is no route yet: finding one, or it failed.
 private struct PendingRouteCard: View {
+    @AppStorage(MapsApp.storageKey) private var mapsApp = MapsApp.google
     @EnvironmentObject private var nav: NavigationEngine
 
     var body: some View {
@@ -281,8 +283,8 @@ private struct PendingRouteCard: View {
                     Label("Try again", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large)
-                Button { nav.openInGoogleMaps() } label: {
-                    Label("Open in Google Maps", systemImage: "map").frame(maxWidth: .infinity)
+                Button { nav.openInMapsApp() } label: {
+                    Label("Open in \(mapsApp.title)", systemImage: "map").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
             }

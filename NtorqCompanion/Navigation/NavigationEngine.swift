@@ -8,7 +8,7 @@ import UIKit
 /// Turn-by-turn navigation with Apple Maps routing, feeding each step to the dashboard.
 ///
 /// iOS does not let apps read Google Maps' directions, so the route is computed here.
-/// Google Maps can still run alongside for voice (see `openInGoogleMaps`).
+/// Google or Apple Maps can still be opened alongside (see `openInMapsApp`).
 final class NavigationEngine: ObservableObject {
 
     struct StepInfo: Equatable {
@@ -204,14 +204,10 @@ final class NavigationEngine: ObservableObject {
         onDashboard?(nil)
     }
 
-    /// Opens Google Maps (or the website) with the same destination, for voice guidance.
-    func openInGoogleMaps() {
-        guard let c = destination?.placemark.coordinate else { return }
-        let app = URL(string: "comgooglemaps://?daddr=\(c.latitude),\(c.longitude)&directionsmode=driving")!
-        let web = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(c.latitude),\(c.longitude)&travelmode=driving")!
-        UIApplication.shared.open(app, options: [:]) { ok in
-            if !ok { UIApplication.shared.open(web) }
-        }
+    /// Opens the chosen maps app (Google or Apple) with the same destination.
+    func openInMapsApp() {
+        guard let d = destination else { return }
+        MapsApp.current.directions(to: d.placemark.coordinate, name: d.name, walking: false)
     }
 
     private func update(with location: CLLocation) {

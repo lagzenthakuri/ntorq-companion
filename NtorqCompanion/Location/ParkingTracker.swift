@@ -1,4 +1,3 @@
-import UIKit
 import CoreLocation
 import Foundation
 import MapKit
@@ -63,16 +62,10 @@ final class ParkingTracker: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.key)
     }
 
-    /// Walking directions to the scooter in Google Maps (the app if installed, otherwise
-    /// google.com/maps in Safari).
-    func walkThereInGoogleMaps() {
+    /// Walking directions to the scooter in the chosen maps app.
+    func walkThere() {
         guard let spot else { return }
-        let c = "\(spot.latitude),\(spot.longitude)"
-        let app = URL(string: "comgooglemaps://?daddr=\(c)&directionsmode=walking")!
-        let web = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(c)&travelmode=walking")!
-        UIApplication.shared.open(app, options: [:]) { ok in
-            if !ok { UIApplication.shared.open(web) }
-        }
+        MapsApp.current.directions(to: spot.coordinate, name: "My scooter", walking: true)
     }
 
     private func save(_ loc: CLLocation) {
