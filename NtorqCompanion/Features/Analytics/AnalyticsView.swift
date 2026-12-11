@@ -169,7 +169,7 @@ private struct RideRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ride.startedAt.formatted(date: .abbreviated, time: .shortened)).fontWeight(.semibold)
-                Text("\(Format.duration(seconds: ride.durationSeconds)) · \(String(format: "%.0f", ride.averageSpeedKph)) km/h avg")
+                Text("\(Format.duration(seconds: ride.durationSeconds)) · avg \(String(format: "%.0f", ride.averageSpeedKph)) · max \(String(format: "%.0f", ride.maxSpeedKph)) km/h")
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
             Spacer()

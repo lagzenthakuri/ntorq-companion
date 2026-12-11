@@ -64,7 +64,10 @@ private struct RideCard: View {
                 HStack {
                     Stat(value: Format.km(rides.live.distanceKm), label: "distance")
                     Stat(value: Format.duration(seconds: rides.live.durationSeconds), label: "time")
-                    Stat(value: String(format: "%.0f", rides.live.maxSpeedKph), label: "top km/h")
+                }
+                HStack {
+                    Stat(value: String(format: "%.0f", rides.live.averageSpeedKph), label: "avg km/h")
+                    Stat(value: String(format: "%.0f", rides.live.maxSpeedKph), label: "max km/h")
                 }
                 Button(role: .destructive) { rides.stopManually() } label: {
                     Text("End ride").frame(maxWidth: .infinity)
