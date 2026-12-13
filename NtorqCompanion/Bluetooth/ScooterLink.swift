@@ -124,6 +124,17 @@ final class ScooterLink: NSObject, ObservableObject {
     /// The user tapped Disconnect: don't reconnect until they tap Connect again.
     private var userDisconnected = false
 
+    /// Last-known scooter health, kept on disk so the health card isn't blank after the
+    /// app is relaunched or reinstalled (the live readings otherwise live only in memory).
+    private struct HealthSnapshot: Codable {
+        var speedometer: Speedometer?
+        var engine: EngineData?
+        var status: VehicleStatus?
+        var updatedAt: Date?
+    }
+    private static let healthKey = "lastHealth"
+    private var lastHealthSaved = Date.distantPast
+
     private let serviceUUID = CBUUID(string: NtorqGatt.service)
     private let notifyUUID = CBUUID(string: NtorqGatt.notify)
     private let writeUUID = CBUUID(string: NtorqGatt.write)
@@ -144,6 +155,27 @@ final class ScooterLink: NSObject, ObservableObject {
         central = CBCentralManager(delegate: self, queue: nil,
                                    options: [CBCentralManagerOptionRestoreIdentifierKey: Self.restoreId])
         callObserver.setDelegate(self, queue: nil)
+        loadHealth()
+    }
+
+    // MARK: - Last-known health (persisted)
+
+    private func loadHealth() {
+        guard let data = UserDefaults.standard.data(forKey: Self.healthKey),
+              let snap = try? JSONDecoder().decode(HealthSnapshot.self, from: data) else { return }
+        speedometer = snap.speedometer
+        engine = snap.engine
+        status = snap.status
+        dataUpdatedAt = snap.updatedAt
+    }
+
+    /// Writes the latest readings to disk, at most every 15 s while connected and always on
+    /// disconnect, so what the rider last saw is there the next time they open the app.
+    private func saveHealth(force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastHealthSaved) > 15 else { return }
+        lastHealthSaved = Date()
+        let snap = HealthSnapshot(speedometer: speedometer, engine: engine, status: status, updatedAt: dataUpdatedAt)
+        if let data = try? JSONEncoder().encode(snap) { UserDefaults.standard.set(data, forKey: Self.healthKey) }
     }
 
     var visibleDevices: [Found] {
@@ -390,7 +422,7 @@ final class ScooterLink: NSObject, ObservableObject {
         connectedSince = nil
         connectedName = nil
         phase = .idle
-        if wasConnected { onDisconnected?() }
+        if wasConnected { saveHealth(force: true); onDisconnected?() }
         // Ask iOS to reconnect whenever the scooter is back (no timeout, works in background).
         if autoConnect, !userDisconnected { connectToSaved() }
     }
@@ -511,9 +543,11 @@ extension ScooterLink: CBPeripheralDelegate {
         let id = bytes.count > 1 ? bytes[1] : 0
         guard lastById[id] != bytes else { return }      // ~30 frames/s, mostly repeats
         lastById[id] = bytes
-        if let s = Speedometer(bytes) { speedometer = s; dataUpdatedAt = Date() }
-        if let e = EngineData(bytes) { engine = e; dataUpdatedAt = Date() }
-        if let v = VehicleStatus(bytes) { status = v }
+        var changed = false
+        if let s = Speedometer(bytes) { speedometer = s; dataUpdatedAt = Date(); changed = true }
+        if let e = EngineData(bytes) { engine = e; dataUpdatedAt = Date(); changed = true }
+        if let v = VehicleStatus(bytes) { status = v; changed = true }
+        if changed { saveHealth() }
         note(.received, "Changed \(InboundFrame(bytes).label): \(InboundFrame(bytes).hex)")
     }
 

@@ -104,6 +104,18 @@ private struct TodayCard: View {
                 Stat(value: "\(report.trips)", label: report.trips == 1 ? "ride" : "rides")
                 Stat(value: Format.duration(seconds: report.durationSeconds), label: "on the road")
             }
+            HStack {
+                Stat(value: String(format: "%.0f", report.averageSpeedKph), label: "avg km/h")
+                Stat(value: String(format: "%.0f", report.maxSpeedKph), label: "max km/h")
+            }
+            NavigationLink { RideListView() } label: {
+                HStack {
+                    Text("See every ride").font(.subheadline.weight(.medium))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 }
@@ -201,8 +213,15 @@ private struct HealthCard: View {
     var body: some View {
         Card(title: "Scooter health") {
             if link.speedometer == nil && link.engine == nil {
-                Text("Connect once with the ignition on to read battery, engine temperature and fuel.")
-                    .font(.footnote).foregroundStyle(Theme.secondary)
+                if link.isConnected {
+                    Label("Connected — waiting for readings from the dashboard.", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.footnote).foregroundStyle(Theme.secondary)
+                    Text("If this stays empty, make sure the TVS Connect app is fully closed, then check More → Technical log for green lines (look for \"0x10 odometer/fuel/speed\").")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                } else {
+                    Text("Connect with the ignition on to read battery, engine temperature and fuel.")
+                        .font(.footnote).foregroundStyle(Theme.secondary)
+                }
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                     if let e = link.engine {

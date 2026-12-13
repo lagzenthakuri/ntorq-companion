@@ -5,6 +5,7 @@ import SwiftUI
 
 struct FuelView: View {
     @Environment(\.modelContext) private var context
+    @EnvironmentObject private var fuelMileage: FuelMileageTracker
     @Query(sort: \FuelEntry.date, order: .reverse) private var entries: [FuelEntry]
     @State private var adding = false
 
@@ -17,6 +18,14 @@ struct FuelView: View {
                     HStack {
                         Stat(value: average.map { String(format: "%.1f", $0) } ?? "—", label: "average km/L", color: Theme.accent)
                         Stat(value: results.last.map { String(format: "%.1f", $0.kmPerLitre) } ?? "—", label: "latest km/L")
+                    }
+                    if let e = fuelMileage.estimate {
+                        Divider()
+                        HStack {
+                            Stat(value: String(format: "≈ %.0f", e.kmPerLitre), label: "km/L from the fuel gauge", color: Theme.accent)
+                        }
+                        Text(String(format: "Estimated while the scooter is connected: %.0f km on %d fuel bars. A rough figure until you log two full-tank refills.", e.distanceKm, e.barsUsed))
+                            .font(.caption).foregroundStyle(Theme.secondary)
                     }
                     if results.isEmpty {
                         Text("Fill the tank to full, note the odometer, and do the same next time: the app then knows exactly how far each litre took you.")
