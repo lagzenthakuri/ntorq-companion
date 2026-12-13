@@ -3,7 +3,7 @@ import Foundation
 ///
 /// Race XP capture: `5A 18 00 00 00 56 56 26 51 00 00 7F ...` = 86 kPa, 38 °C intake,
 /// 81 °C engine, 12.7 V battery.
-public struct EngineData: Equatable, Sendable {
+public struct EngineData: Codable, Equatable, Sendable {
     public let engineLoadPercent: Int      // byte 2
     public let barometricKPa: Int          // byte 6
     public let intakeAirC: Int             // byte 7
@@ -30,7 +30,7 @@ public struct EngineData: Equatable, Sendable {
 ///
 /// Race XP capture: `5A 11 00 00 01 00 00 15 00 A3 ...` = service reminder set,
 /// software 0x15, no MIL code, model byte 0xA3.
-public struct VehicleStatus: Equatable, Sendable {
+public struct VehicleStatus: Codable, Equatable, Sendable {
     public let serviceDue: Bool            // byte 4 != 0
     public let softwareVersion: UInt8      // byte 7
     public let milBlinkCode: UInt8         // byte 8 (check-engine code, 0 = none)

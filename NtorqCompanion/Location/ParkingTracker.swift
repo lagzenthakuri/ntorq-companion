@@ -43,13 +43,24 @@ final class ParkingTracker: ObservableObject {
         withScooter = true
     }
 
-    /// Link dropped: save where the phone is now.
+    /// Link dropped (ignition off, walked away): save where the scooter was left.
     func scooterDisconnected() {
         withScooter = false
-        markHere()
+        // GPS was running at best accuracy for the ride that just ended, so the freshest fix
+        // is almost always the parking spot. Trust a recent fix even if it is a little coarse,
+        // rather than silently keeping the old pin when a brand-new fix isn't pinpoint.
+        if let recent = location.last, recent.horizontalAccuracy >= 0,
+           Date().timeIntervalSince(recent.timestamp) < 90 {
+            save(recent)
+            return
+        }
+        location.requestOnce { [weak self] loc in
+            guard loc.horizontalAccuracy < 200 else { return }
+            self?.save(loc)
+        }
     }
 
-    /// Manual "Parked here".
+    /// Manual "Parked here": the rider is standing by the scooter, so insist on a good fix.
     func markHere() {
         location.requestOnce { [weak self] loc in
             guard loc.horizontalAccuracy < 100 else { return }

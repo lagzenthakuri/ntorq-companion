@@ -2,7 +2,7 @@
 ///
 /// Offsets from the reference project's NtorqSpeedOMeter1 layout, confirmed on a
 /// 2026 Race XP: bytes 3..5 = 0x001CF7 = 7415 while the dashboard read "741.5 km".
-public struct Speedometer: Equatable, Sendable {
+public struct Speedometer: Codable, Equatable, Sendable {
     /// Byte 2, km/h.
     public let speedKph: Int
     /// Bytes 3..5 big-endian, in 0.1 km (the distance the dashboard is showing).

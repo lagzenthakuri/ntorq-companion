@@ -15,6 +15,7 @@ struct NtorqCompanionApp: App {
     private let inbox: Inbox
     private let healthAlerts: HealthAlerts
     private let usageWatcher: UsageWatcher
+    private let fuelMileage: FuelMileageTracker
 
     init() {
         let container = Store.makeContainer()
@@ -54,6 +55,7 @@ struct NtorqCompanionApp: App {
         self.healthAlerts = HealthAlerts(link: link, inbox: inbox)
         self.usageWatcher = UsageWatcher(link: link, parking: parking, location: location,
                                          context: container.mainContext, inbox: inbox)
+        self.fuelMileage = FuelMileageTracker(link: link)
     }
 
     var body: some Scene {
@@ -67,6 +69,7 @@ struct NtorqCompanionApp: App {
             .environmentObject(parking)
             .environmentObject(rides)
             .environmentObject(inbox)
+            .environmentObject(fuelMileage)
         }
         .modelContainer(container)
     }
